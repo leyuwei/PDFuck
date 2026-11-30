@@ -523,7 +523,8 @@ button.danger:hover:not(:disabled) { background: #fff1f2; border-color: #e59aa0;
 .scroll-window { display: flex !important; flex-direction: column; min-height: 0; max-height: calc(100dvh - 90px); overflow: hidden !important; }
 .scroll-window > :first-child { flex: none; position: relative; top: auto; margin-top: 0; }
 .window-scroll-body { min-height: 0; min-width: 0; flex: 1 1 auto; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 2px; }
-.modal > .window-scroll-body { padding-inline: 0; }
+.modal.scroll-window { padding: 0; }
+.modal > .window-scroll-body { padding: 12px 16px; }
 .ai-polish-window.scroll-window { padding: 0; }
 .ai-polish-window.scroll-window > header { margin: 0; padding: 14px 16px; }
 .annotation-lab .ai-polish-window > .window-scroll-body {

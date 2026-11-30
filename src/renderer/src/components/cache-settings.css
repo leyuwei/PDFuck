@@ -28,20 +28,6 @@
 }
 .document-memo[style*="left"] { right: auto; bottom: auto; }
 .app-shell:has(> .modal-backdrop, > .lab-modal-backdrop) > .document-memo { z-index: 90; }
-.document-memo > header, .cache-heading {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 9px;
-  padding: 10px 13px;
-  border-bottom: 1px solid var(--utility-border);
-  background: color-mix(in srgb, var(--theme-accent) 9%, var(--utility-surface));
-}
-.document-memo h2, .cache-heading h2 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: var(--ui-font-title); }
-.document-memo header button, .cache-heading button { flex: none; width: 32px; height: 32px; padding: 0; font-size: var(--ui-font-title); }
-.document-memo > header { gap: 7px; padding: 3px 10px; }
-.app-shell .document-memo h2, .document-memo header button { font-size: var(--ui-font-body); }
-.document-memo header button { width: 26px; height: 26px; }
 .document-memo textarea {
   flex: 1;
   min-height: 0;

@@ -5,7 +5,7 @@ import { textLineRect, type WordBox } from './text-layout'
 import { detectTableGrids } from './table-cells'
 
 export interface PageGraphic { rect: PdfRect; image: boolean; parts: number; rules?: PdfRect[]; fillOnly?: true }
-export interface PageVisual { rect: PdfRect; caption: string; label: string; kind: 'figure' | 'table'; cells?: PdfRect[]; textRects?: PdfRect[]; tableBody?: PdfRect; figureBody?: PdfRect; labelRects?: PdfRect[] }
+export interface PageVisual { rect: PdfRect; caption: string; label: string; kind: ReturnType<typeof captionKind>; cells?: PdfRect[]; textRects?: PdfRect[]; tableBody?: PdfRect; figureBody?: PdfRect; labelRects?: PdfRect[] }
 const right = (r: PdfRect) => r.x + r.width
 const bottom = (r: PdfRect) => r.y + r.height
 const centerX = (r: PdfRect) => r.x + r.width / 2
@@ -220,6 +220,59 @@ export function detectPageVisuals(words: WordBox[], graphics: PageGraphic[], siz
     const x = w.rect.x + w.rect.width / 2, y = baseline(w)
     return x >= edge.x - em*.2 && x <= right(edge) + em*.2 && y >= top && y < foot
   }
+  const algorithms: PageVisual[] = []
+  const codeLine = /^(?:\p{Nd}+\s*[:.)]|(?:require|ensure|inputs?|outputs?|given|return|initialize|for each|foreach|end\s*(?:for|if|while)|repeat|until|if|else|while)\b|(?:输入|輸入|输出|輸出|返回|如果|循环|初期化|入力|出力|입력|출력)\s*[:：]?)/iu
+  for (const caption of captions.filter(row => row.kind === 'algorithm')) {
+    const captionCenter = centerX(caption.rect)
+    const gutters = caption.words[0].columnBoundaries ?? []
+    const x = [...gutters].reverse().find(edge => edge <= caption.rect.x) ?? 0
+    const lane = {x, y: 0, width: (gutters.find(edge => edge >= right(caption.rect)) ?? size.width) - x, height: size.height}
+    const nextCaption = Math.min(size.height, ...captions.filter(row => row.rect.y > caption.rect.y && inside(row.rect,lane)).map(row => row.rect.y))
+    const rules = longRules.filter(rule => captionCenter >= rule.x && captionCenter <= right(rule)
+      && overlapX(rule,lane) >= rule.width * .85)
+    const headingRules = rules.filter(rule => gapY(rule,caption.rect) <= em * 1.5)
+    let bounds: PdfRect | undefined
+    for (const heading of headingRules) {
+      const foot = rules.find(rule => rule.y >= bottom(caption.rect) + em * 2 && rule.y <= nextCaption && aligned(heading,rule))
+      if (!foot) continue
+      const bodyRows = rows.filter(row => row.rect.y >= bottom(caption.rect) - em * .15 && inRuleBand(row.words[0],heading,bottom(caption.rect),foot.y))
+      const ruledHeading = headingRules.some(rule => rule.y < caption.rect.y) && headingRules.some(rule => rule.y >= bottom(caption.rect) - em * .15)
+      if (bodyRows.length >= 2 && (ruledHeading || bodyRows.some(row => codeLine.test(row.text)))) {
+        bounds = union(union(heading,foot),caption.rect)
+        break
+      }
+    }
+    if (!bounds) {
+      // Some styles put the caption below the pseudocode.
+      for (const foot of headingRules.filter(rule => rule.y <= caption.rect.y)) {
+        const top = rules.filter(rule => rule.y < foot.y - em * 2 && aligned(rule,foot)).at(-1)
+        if (!top) continue
+        const bodyRows = rows.filter(row => inRuleBand(row.words[0],top,top.y,foot.y))
+        if (bodyRows.filter(row => codeLine.test(row.text)).length < 2) continue
+        bounds = union(union(top,foot),caption.rect)
+        break
+      }
+    }
+    if (bounds) {
+      algorithms.push({kind:'algorithm', label:caption.label, caption:caption.text, rect:bounds})
+      continue
+    }
+    // Unruled pseudocode needs consecutive structured lines following the title.
+    const bodyRows = rows.filter(row => row.rect.y >= bottom(caption.rect) - em * .15
+      && row.rect.y < nextCaption && inside(row.rect,lane))
+    const block: typeof rows = []
+    let last = caption.rect
+    for (const row of bodyRows) {
+      if (row.rect.y - bottom(last) > em * .95 || row.rect.height > em * 1.4) break
+      if (!codeLine.test(row.text) && (!block.length || row.rect.x < block[0].rect.x + em * .6)) break
+      block.push(row); last = row.rect
+      if (/^(?:return\b|返回|출력)/iu.test(row.text)) break
+    }
+    if (block.filter(row => codeLine.test(row.text)).length >= 2) {
+      const textRects = [caption.rect, ...block.map(row => row.rect)]
+      algorithms.push({kind:'algorithm', label:caption.label, caption:caption.text, rect:textRects.reduce(union), textRects})
+    }
+  }
   const edgeCaptions = makeRows(tableWords.filter(word => word.visualRegion === -1 || word.visualRegion === -2)).flatMap(row => {
     const label = captionLabel(row.text)
     return label && captionKind(label) === 'table' ? [{...row,label,kind:'table' as const}] : []
@@ -271,6 +324,7 @@ export function detectPageVisuals(words: WordBox[], graphics: PageGraphic[], siz
   for (const graphic of graphics) {
     const r = clip(graphic.rect)
     if (!r || r.width > size.width * .95 && r.height > size.height * .8 || r.width * r.height > size.width * size.height * .7) continue
+    if (!graphic.image && algorithms.some(algorithm => overlapX(r,algorithm.rect) >= r.width * .9 && overlapY(r,algorithm.rect) >= r.height * .9)) continue
     if (!graphic.image && openTables.some(table => inside(r,table) && overlapX(r,table) >= r.width*.9 && overlapY(r,table) >= r.height*.9)) continue
     // A continuous prose band on a large filled path is evidence of page furniture.
     if (!graphic.image && (r.height > size.height * .55 || 'fillOnly' in graphic && graphic.fillOnly && r.height > size.height * .24)
@@ -383,14 +437,14 @@ export function detectPageVisuals(words: WordBox[], graphics: PageGraphic[], siz
     mergePanels(parts, [...parts.map(part => part.rect), ...titles], caption)
   }
   for (const rect of openTables) clusters.push({rect,image:false,parts:3})
-  const visuals: PageVisual[] = [], used = new Set<typeof captions[number]>()
+  const visuals: PageVisual[] = [...algorithms], used = new Set<typeof captions[number]>()
   for (const graphic of clusters.sort((a,b) => a.rect.y-b.rect.y || a.rect.x-b.rect.x)) {
     const r = graphic.rect
     if (r.width < em * 2 || r.height < em * 1.6) continue
     const table = tables.find(table => Math.abs(table.rect.x-r.x)<=em && Math.abs(table.rect.y-r.y)<=em && Math.abs(right(table.rect)-right(r))<=em && Math.abs(bottom(table.rect)-bottom(r))<=em)
     const hasGrid=tables.some(grid=>inside(grid.rect,r))
     const boundCaption = table && openTableCaptions.get(table.rect)
-    const caption = boundCaption ?? panelCaptions.get(graphic) ?? captions.filter(row => (!hasGrid || row.kind === 'table') && !used.has(row) && !groupedCaptions.has(row) && !boundCaptions.has(row) && overlapX(row.rect,r) >= Math.min(row.rect.width,r.width) * .45 && gapY(row.rect,r) <= Math.max(em,row.rect.height) * (hasGrid && row.kind === 'table' ? 6 : 3.5))
+    const caption = boundCaption ?? panelCaptions.get(graphic) ?? captions.filter(row => row.kind !== 'algorithm' && (!hasGrid || row.kind === 'table') && !used.has(row) && !groupedCaptions.has(row) && !boundCaptions.has(row) && overlapX(row.rect,r) >= Math.min(row.rect.width,r.width) * .45 && gapY(row.rect,r) <= Math.max(em,row.rect.height) * (hasGrid && row.kind === 'table' ? 6 : 3.5))
       .sort((a,b) => gapY(a.rect,r)-gapY(b.rect,r))[0]
     const enclosedRows = rows.filter(row => inside(row.rect,r))
     const prose = enclosedRows.filter(row => row.text.length > 85 && row.rect.width > Math.min(r.width * .7,size.width * .35))
@@ -410,7 +464,9 @@ export function detectPageVisuals(words: WordBox[], graphics: PageGraphic[], siz
       const startEdge = rtl ? right : (rect: PdfRect) => rect.x
       const captionBand = union(r, caption.rect)
       const spanningFigure = kind === 'figure' && r.width >= size.width * .65
-      const endingAllowance = spanningFigure ? captionEm * (caption.rect.width >= size.width * .62 ? 4.2 : 2.1) : captionEm * .3
+      const gutters = caption.words[0].columnBoundaries || []
+      const crossesGutter = gutters.some(x => x > caption.rect.x && x < right(caption.rect))
+      const endingAllowance = spanningFigure ? captionEm * (caption.rect.width >= size.width * .62 || crossesGutter ? 4.2 : 2.1) : captionEm * .3
       const nearby = rows.filter(row => overlapX(row.rect,captionBand) > 0).sort((a,b) =>
         baseline(a.words[0]) - baseline(b.words[0]) || (rtl ? right(b.rect)-right(a.rect) : a.rect.x-b.rect.x))
       // Spanning titles can be split by the page gutter or a raised formula fragment.
@@ -438,7 +494,6 @@ export function detectPageVisuals(words: WordBox[], graphics: PageGraphic[], siz
       text = last.text
       bounds = union(bounds,last.rect); textRects.push(last.rect)
       const headingAlone = last.text.slice(caption.label.length).replace(/[\s.:：]/gu,'') === ''
-      const gutters = caption.words[0].columnBoundaries || []
       for (const row of nearby) {
         if (baseline(row.words[0]) <= baseline(caption.words[0]) + captionEm * .5 || overlapX(row.rect,last.rect) <= 0) continue
         if (boundCaption && caption.rect.y < r.y && baseline(row.words[0]) >= r.y) break
@@ -560,6 +615,7 @@ export function detectPageVisuals(words: WordBox[], graphics: PageGraphic[], siz
       ...(labelRects.length ? {labelRects:[...new Set(labelRects)]} : {})})
   }
   for (const visual of visuals) {
+    if (visual.kind === 'algorithm') continue
     const grids=tables.filter(table=>inside(table.rect,visual.rect))
     if(!grids.length)continue
     const bounds=grids.reduce((rect,table)=>union(rect,table.rect),grids[0].rect)
@@ -570,6 +626,7 @@ export function detectPageVisuals(words: WordBox[], graphics: PageGraphic[], siz
     }
   }
   for (const table of tables) {
+    if (algorithms.some(algorithm => inside(table.rect,algorithm.rect))) continue
     if(!visuals.some(visual=>visual.kind==='table'&&inside(table.rect,visual.rect)))
       visuals.push({rect:table.rect,cells:table.cells,caption:'',label:'ui.table',kind:'table'})
   }

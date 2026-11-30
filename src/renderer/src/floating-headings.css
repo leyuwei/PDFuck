@@ -1,0 +1,123 @@
+:root {
+  --floating-heading-surface: #fff;
+  --floating-heading-border: #dce3ef;
+  --floating-heading-ink: #233047;
+  --floating-heading-control: max(26px, calc(var(--ui-font-body) * 1.4));
+}
+
+:root[data-theme="dark"], .theme-dark {
+  --floating-heading-surface: #1d293b;
+  --floating-heading-border: #45546c;
+  --floating-heading-ink: #eef3fc;
+}
+
+/* The first child of a scroll window is its title. Its body has a separate scrollport. */
+:is(
+  .scroll-window:is(.modal, .ai-polish-window, [role="dialog"], [role="alertdialog"]) > :first-child:not(.window-scroll-body),
+  [role="dialog"] > :is(header, .pdf-search-heading, .theme-color-popover-heading):first-child,
+  .print-options-dialog > .print-dialog-heading,
+  :is(.citation-popover, .insight-panel) > header
+) {
+  box-sizing: border-box;
+  display: flex !important;
+  flex: none;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  gap: 7px !important;
+  padding: 3px 10px !important;
+  height: calc(var(--floating-heading-control) + 7px) !important;
+  min-height: 0 !important;
+  border: 0;
+  border-bottom: 1px solid var(--floating-heading-border) !important;
+  background: color-mix(in srgb, var(--theme-accent) 9%, var(--floating-heading-surface)) !important;
+  color: var(--floating-heading-ink) !important;
+  font-size: var(--ui-font-body) !important;
+  line-height: 1.35;
+  font-weight: 700;
+  white-space: nowrap;
+
+  &:is(h1, h2, h3) {
+    display: block !important;
+    align-content: center;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  & :is(h1, h2, h3, b, strong, p, small),
+  & > :is(div, span):not([aria-hidden="true"], .lab-window-actions, .page-manager-stats) {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-block: 0 !important;
+  }
+
+  & :is(h1, h2, h3, b, strong) {
+    font-size: var(--ui-font-body) !important;
+    line-height: 1.35 !important;
+    color: inherit;
+  }
+
+  & :is(p, small) { font-size: var(--ui-font-small) !important; }
+
+  & > :is(div, span):has(h1, h2, h3, b, strong):not([aria-hidden="true"], .page-manager-stats),
+  & :is(.drawing-board-heading, .print-heading-copy) > div {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: nowrap;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  & > :is(div, span):has(h1, h2, h3, b, strong):not([aria-hidden="true"], .page-manager-stats),
+  & > :is(h1, h2, h3, b, strong),
+  & > :first-child:is(div, span):not([aria-hidden="true"], .resource-title-icon, .page-manager-title-mark) { flex: 1; }
+
+  & :is([aria-hidden="true"]:not(small, span:has(span)), .resource-title-icon, .page-manager-title-mark, .md-dialog-icon, .settings-window-heading > div > span):not(button) {
+    flex-shrink: 0;
+    max-inline-size: 18px;
+    max-block-size: 18px;
+    margin: 0;
+    padding: 0;
+    font-size: var(--ui-font-body);
+    border-radius: 4px;
+  }
+
+  & :is(button, svg) { flex-shrink: 0; }
+  & button {
+    box-sizing: border-box;
+    height: var(--floating-heading-control) !important;
+    min-height: 0 !important;
+    padding-block: 0 !important;
+    font-size: var(--ui-font-body) !important;
+    line-height: 1;
+  }
+  & button[aria-label] {
+    display: grid !important;
+    place-items: center;
+    width: var(--floating-heading-control) !important;
+    min-width: 0 !important;
+    padding-inline: 0 !important;
+    border: 1px solid var(--floating-heading-border);
+    border-radius: 7px;
+    background: var(--floating-heading-surface);
+    color: var(--floating-heading-ink);
+  }
+  & svg { width: 16px; height: 16px; }
+  & > :where(button):last-child { margin-inline-start: auto; }
+}
+
+.page-manager-heading .page-manager-stats { max-height: var(--floating-heading-control); overflow: hidden; }
+.page-manager-heading .page-manager-stats > span { grid-auto-flow: column; align-items: center; padding-block: 0; min-height: 0; }
+.theme-color-popover-heading, .inline-annotation > header { margin: -12px -12px 9px; }
+.theme-dark .insight-panel, .theme-dark .insight-list button {
+  background: var(--floating-heading-surface);
+  border-color: var(--floating-heading-border);
+}
+.theme-dark .insight-list button span { color: var(--floating-heading-ink); }
+.guide-card { --guide-inset: 22px; padding: var(--guide-inset); }
+.feature-guide.practicing .guide-card { --guide-inset: 16px; }
+.guide-card > header { margin: calc(-1 * var(--guide-inset)) calc(-1 * var(--guide-inset)) 9px; }
+@media (max-width: 760px) { .guide-card { --guide-inset: 16px; } }

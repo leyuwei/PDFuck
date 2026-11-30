@@ -24,7 +24,7 @@ def replacement(text):
     return ''.join(result)
 
 
-def sanitize(source, target, *, split_graphics=False, graphic_placeholder=None, preserve_thin_rules=False, close_rule_paths=True):
+def sanitize(source, target, *, split_graphics=False, graphic_placeholder=None, preserve_thin_rules=False, close_rule_paths=True, preserve_thin_fills=False):
     original = fitz.open(source)
     print('Rebuilding',target.name,flush=True)
     clean = fitz.open()
@@ -43,7 +43,9 @@ def sanitize(source, target, *, split_graphics=False, graphic_placeholder=None, 
                         rules.draw_line(a,b)
                 elif part[0] == 're':
                     rect = part[1]
-                    if rect.width >= 30 and rect.height >= 20:
+                    if preserve_thin_fills and drawing['type'] == 'f' and min(rect.width, rect.height) <= 1:
+                        page.draw_rect(rect, color=None, fill=(.45,.45,.45))
+                    elif rect.width >= 30 and rect.height >= 20:
                         rules.draw_rect(rect)
                     elif preserve_thin_rules and min(rect.width, rect.height) <= 1.2 and max(rect.width, rect.height) >= 2:
                         cx, cy = (rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2

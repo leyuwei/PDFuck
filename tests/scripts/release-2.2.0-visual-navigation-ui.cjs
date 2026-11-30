@@ -120,7 +120,7 @@ async function main() {
     console.error(error)
     throw error
   } finally {
-    await app.evaluate(({app})=>{setTimeout(()=>app.exit(),0)}).catch(()=>{})
+    app.process().kill()
     await app.close()
     fs.rmSync(profile,{recursive:true,force:true})
   }

@@ -9,13 +9,19 @@ interface Rule { at: number; from: number; to: number }
 export function detectTableGrids(words: WordBox[], graphics: PageGraphic[], size: {width:number;height:number}): TableGrid[] {
   const heights=words.map(w=>w.rect.height).filter(h=>Number.isFinite(h)&&h>0).sort((a,b)=>a-b),em=heights[Math.floor(heights.length/2)]||10,tolerance=Math.max(.75,em*.1)
   const horizontal:Rule[]=[],vertical:Rule[]=[]
-  for(const r of graphics.flatMap(g=>g.image?[]:g.rules||[g.rect])) {
+  const segments = graphics.flatMap(graphic => graphic.image ? []
+    : (graphic.rules ?? [graphic.rect]).map(rect => ({ rect, filled: graphic.fillOnly })))
+  for(const {rect:r,filled} of segments) {
     if(![r.x,r.y,r.width,r.height].every(Number.isFinite)||r.width<0||r.height<0)continue
     const x=Math.max(0,r.x),y=Math.max(0,r.y),right=Math.min(size.width,r.x+r.width),bottom=Math.min(size.height,r.y+r.height)
     if(right<x||bottom<y)continue
     const width=right-x,height=bottom-y
-    if(height<=tolerance*2&&width>=em*1.5)horizontal.push({at:y+height/2,from:x,to:right})
-    else if(width<=tolerance*2&&height>=em*.4)vertical.push({at:x+width/2,from:y,to:bottom})
+    // PDF exports may paint a short rectangle at each rule intersection.
+    // Keep these connectors so the long rule segments join across row boundaries.
+    const shortFill = filled && Math.min(width,height) <= tolerance &&
+      Math.max(width,height) >= Math.max(em * .2, Math.min(width,height) * 4)
+    if(height<=tolerance*2&&(width>=em*1.5||shortFill&&width>height))horizontal.push({at:y+height/2,from:x,to:right})
+    else if(width<=tolerance*2&&(height>=em*.4||shortFill&&height>width))vertical.push({at:x+width/2,from:y,to:bottom})
   }
   const merge=(rules:Rule[])=>{
     const merged:Rule[]=[]

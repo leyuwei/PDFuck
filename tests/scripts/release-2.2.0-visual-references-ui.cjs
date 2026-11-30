@@ -55,7 +55,7 @@ async function main() {
     const popup = win.locator('.visual-reference-preview')
     const openLink = target => win.locator('.visual-reference-mark[tabindex="0"]').filter({visible:true})
       .and(win.locator(`button[aria-label$="${target}"]`)).first().click()
-    const toggle = win.locator('.reading-tools button').filter({has:win.locator('svg.visualReference')})
+    const toggle = win.locator('.reading-tools button').filter({has:win.locator('svg.visual')})
     const zoom = win.locator('input.zoom-value')
     const setZoom = async value => { await zoom.fill(String(value)); await zoom.press('Enter') }
     const goTo = async value => {
@@ -151,14 +151,14 @@ async function main() {
     await win.waitForFunction(()=>!document.querySelector('.visual-reference-mark'))
     await toggle.click()
     await links.first().waitFor()
-    const stored=await win.evaluate(()=>Object.values(JSON.parse(localStorage.getItem('pdfuck.reading-tools.v1'))).some(tool=>tool.visualReference))
+    const stored=await win.evaluate(()=>Object.values(JSON.parse(localStorage.getItem('pdfuck.reading-tools.v1'))).some(tool=>tool.visual))
     assert.ok(stored)
     result.persistence++
     assert.deepEqual(errors,[])
     fs.writeFileSync(path.join(output,'source.json'),JSON.stringify(result,null,2)+'\n')
     console.log(result)
   } finally {
-    await app.evaluate(({app})=>{setTimeout(()=>app.exit(),0)}).catch(()=>{})
+    app.process().kill()
     await app.close()
     fs.rmSync(profile,{recursive:true,force:true})
   }

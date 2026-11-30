@@ -344,6 +344,20 @@
       "widgets": 0,
       "bytes": 440003,
       "sha256": "0c155f3b8ccd43c0ce2152543ee655b92017613206a08fdec74bf22d250ed54f"
+    },
+    {
+      "file": "0cfe6596149f4d66bfaea668955c783b.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 56401,
+      "sha256": "de0be77e88147c49fe08c9a2ccf4246311592802456dc631ede372d0925599ff"
+    },
+    {
+      "file": "e0e1f40e6e7f42d097c964118c7926c0.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 23870,
+      "sha256": "f2e08407175b7bbd3196860b24e71fba92876323e9ff1240732dbf6957407c30"
     }
   ]
 }

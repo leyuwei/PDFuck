@@ -7,7 +7,7 @@ rebuilder=importlib.util.module_from_spec(spec);spec.loader.exec_module(rebuilde
 PUBLIC=ROOT/'tests/fixtures'
 MANIFEST=PUBLIC/'release-2.1.17-inputs.json'
 
-def audit(source,target):
+def audit(source,target,*,min_chars=24,min_alnum=12):
     before=hashlib.sha256(source.read_bytes()).hexdigest()
     with fitz.open(source) as original,fitz.open(target) as clean:
         assert len(original)==len(clean)
@@ -19,7 +19,7 @@ def audit(source,target):
         for p in original:
             for line in p.get_text().splitlines():
                 text=''.join(line.split())
-                if len(text)>=24 and sum(c.isalnum() for c in text)>=12:
+                if len(text)>=min_chars and sum(c.isalnum() for c in text)>=min_alnum:
                     assert text not in cleaned, 'Original text survived sanitization'
                     checked+=1
         dimensions=[{'width':p.rect.width,'height':p.rect.height,'rotation':p.rotation} for p in clean]

@@ -5,8 +5,9 @@ const assert = require('node:assert/strict')
 
 const root = path.resolve(__dirname, '../..')
 const baseline = path.resolve(process.argv[2])
-const recheck = new Set(process.argv.slice(3))
-const target = path.join(root, 'tests/output/release-2.2.0-visuals/history')
+const currentRelease = process.argv.includes('--2.2.4')
+const recheck = new Set(process.argv.slice(3).filter(value => value !== '--2.2.4'))
+const target = path.join(root, currentRelease ? 'tests/output/release-2.2.4/history' : 'tests/output/release-2.2.0-visuals/history')
 const env = { ...process.env }
 delete env.PDFUCK_SMOKE_EXECUTABLE
 delete env.PDFUCK_PACKAGED_EXECUTABLE
@@ -33,6 +34,14 @@ for (const name of ['bc', 'chinese-alignment', 'cpaper', 'm91474', 'scheduling-0
   layout.push(`selection-${name}-smoke`)
   ui.push(`selection-${name}-ui-smoke`)
 }
+if (currentRelease) {
+  layout.push('release-2.2.0-figure-label-protection-pdf', 'release-2.2.0-interleaved-figures-pdf',
+    'release-2.2.0-panels-pdf', 'release-2.2.0-title-table-selection-pdf', 'release-2.2.0-margins-pdf')
+  ui.push('release-2.2.0-figure-label-protection-ui', 'release-2.2.0-interleaved-figures-ui',
+    'release-2.2.0-panels-ui', 'release-2.2.0-title-table-selection-ui', 'release-2.2.0-glyphs-ui',
+    'release-2.2.0-page-text-boxes-ui', 'release-2.2.0-visuals-ui', 'release-2.2.0-visual-references-ui',
+    'release-2.2.0-visual-navigation-ui', 'release-2.2.0-margins-ui', 'release-2.2.2-selection-lab-ui', 'selection-temporal-ui')
+}
 
 function run(source, name, phase, timeout) {
   return new Promise(resolve => {
@@ -45,7 +54,12 @@ function run(source, name, phase, timeout) {
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
-      try { process.kill(-child.pid, 'SIGKILL') } catch { /* Already exited. */ }
+      if (process.platform === 'win32') {
+        const killer = spawn('taskkill.exe', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+        killer.on('error', () => child.kill())
+      } else {
+        try { process.kill(-child.pid, 'SIGKILL') } catch { /* Already exited. */ }
+      }
     }, timeout)
     child.once('close', code => {
       clearTimeout(timer)
@@ -63,7 +77,7 @@ async function main() {
   for (const dir of [root, baseline]) assert.ok(fs.existsSync(path.join(dir, 'out/main/index.js')), 'Build both source checkouts first')
   fs.mkdirSync(target, { recursive: true })
   const reportFile = path.join(target, 'results.json')
-  const reports = recheck.size ? JSON.parse(fs.readFileSync(reportFile, 'utf8')).filter(test => !recheck.has(test.name)) : []
+  const reports = recheck.size && fs.existsSync(reportFile) ? JSON.parse(fs.readFileSync(reportFile, 'utf8')).filter(test => !recheck.has(test.name)) : []
   async function lane(names, timeout) {
     for (const name of names.filter(name => !recheck.size || recheck.has(name))) {
       const fixed = await run(root, name, 'fixed', timeout)

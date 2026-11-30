@@ -480,6 +480,11 @@ export default function App() {
     root.style.setProperty('--theme-accent-on',contrastText(appAccent))
     return () => { root.style.removeProperty('--app-accent'); root.style.removeProperty('--theme-accent-on') }
   },[appAccent])
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.dataset.theme = preferences.theme
+    return () => { delete root.dataset.theme }
+  }, [preferences.theme])
   const documentBackgroundKey = markdown?.path || modelRef.current?.filePath || documentName
   const documentBackground = preferences.documentBackgrounds[documentBackgroundKey] || (preferences.theme === 'dark' ? markdown ? '#202a3b' : '#afbbd0' : '#ffffff')
   const readingDocumentKey = markdown?.path || modelRef.current?.filePath || liveSessionRef.current.filePath || `session:${activeDocumentId}`

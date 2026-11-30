@@ -17,7 +17,7 @@ async function readCaption(file, lo, hi, rowCount) {
   const { nativeTextFont } = load('native-page-text')
   const { selectionTextItems } = load('selection-text-items')
   const options = { data: Uint8Array.from(fs.readFileSync(file)), fontExtraProperties: true,
-    standardFontDataUrl: path.join(root, 'node_modules/pdfjs-dist/standard_fonts/') }
+    standardFontDataUrl: path.join(root, 'node_modules/pdfjs-dist/standard_fonts') + '/' }
   const task = getDocument(options)
   try {
     const page = await (await task.promise).getPage(1)
