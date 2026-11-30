@@ -32,6 +32,8 @@ async function main() {
     const page = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700))
     await page.locator('.pdf-page').first().waitFor()
+    const guide = page.locator('.guide-card header button')
+    if (await guide.waitFor({ timeout:1200 }).then(() => true, () => false)) await guide.click()
     await page.locator('.nav-rail button').filter({ hasText: '批注' }).click()
     return page
   }

@@ -11,7 +11,8 @@ const { chromium } = require('playwright')
 
 const root = path.resolve(__dirname, '../..')
 const release = path.join(root, 'release')
-const output = path.join(root, 'tests/output/release-2.2.4')
+const resize = process.argv.includes('--resize')
+const output = path.join(root, resize ? 'tests/output/release-2.2.4-resize' : 'tests/output/release-2.2.4')
 const version = '2.2.4'
 const prefix = `PDFuck-${version}-Windows`
 const [installer, portable, unpacked, blockmap, update] = [
@@ -27,8 +28,9 @@ async function portableSmoke() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pdfuck-224-portable-'))
   let child, browser
   try {
+    const files = resize ? [path.join(root, 'tests/fixtures/0cfe6596149f4d66bfaea668955c783b.pdf')] : []
     child = spawn(portable, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`,
-      '--remote-debugging-address=127.0.0.1'], { windowsHide: true, stdio: 'ignore' })
+      '--remote-debugging-address=127.0.0.1', ...files], { windowsHide: true, stdio: 'ignore' })
     const exited = once(child, 'exit')
     const endpoint = `http://127.0.0.1:${port}`
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -40,18 +42,34 @@ async function portableSmoke() {
     const context = browser.contexts()[0]
     const page = context.pages()[0] ?? await context.waitForEvent('page', { timeout:8000 })
     assert.equal(await page.locator('.about-trigger small').innerText(), `v${version}`)
+    if (resize) await page.locator('.pdf-page canvas[data-rendered="true"]').first().waitFor({ timeout:10000 })
     const guide = page.locator('.guide-card header button')
     if (await guide.isVisible()) await guide.click()
     await page.locator('.about-trigger').click()
     const header = page.locator('.about-dialog > header')
     assert.ok(Math.abs((await header.boundingBox()).height - 33) < 1)
     await header.locator('button').click()
+    if (resize) {
+      await page.locator('.nav-rail > button').nth(1).click()
+      await page.locator('.document-memo-launch').click()
+      const memo = page.locator('.document-memo')
+      const box = await memo.boundingBox()
+      const field = memo.locator('textarea')
+      const before = await field.boundingBox()
+      const x = box.x + box.width * .6
+      await page.mouse.move(x, box.y + 3)
+      await page.mouse.down()
+      await page.mouse.move(x, box.y - 87, { steps:8 })
+      await page.mouse.up()
+      assert.ok((await field.boundingBox()).height - before.height >= 85)
+      await memo.locator('header button').click()
+    }
     await page.evaluate(() => window.desktop.windowClose())
     const [code] = await Promise.race([exited, new Promise((_, reject) => {
       setTimeout(() => reject(new Error('Portable app did not exit')), 8000).unref()
     })])
     assert.equal(code, 0)
-    return { launched: true, compactHeading: true }
+    return { launched: true, compactHeading: true, ...(resize ? { memoResized:true } : {}) }
   } finally {
     await browser?.close().catch(() => {})
     if (child?.exitCode === null) child.kill()
@@ -99,15 +117,22 @@ async function main() {
   const yaml = fs.readFileSync(update, 'utf8')
   assert.match(yaml, /^version: 2\.2\.4\s*$/m)
   assert.ok(yaml.includes(path.basename(installer)) && yaml.includes(hash(fs.readFileSync(installer), 'sha512', 'base64')))
-  const source = JSON.parse(fs.readFileSync(path.join(output, 'source/results-table-original.json'), 'utf8'))
+  const source = JSON.parse(fs.readFileSync(path.join(output, resize ? 'source/results.json' : 'source/results-table-original.json'), 'utf8'))
   const packaged = JSON.parse(fs.readFileSync(path.join(output, 'packaged/results.json'), 'utf8'))
-  assert.deepEqual(source, { version, figureDrags:2, tableDrags:6, layoutCombinations:80, algorithmJumps:3 })
-  assert.deepEqual(packaged, { ...source, tableDrags:3 })
+  if (resize) {
+    assert.equal(source.version, version)
+    assert.equal(source.checks.length, 9)
+    assert.deepEqual(packaged, source)
+  } else {
+    assert.deepEqual(source, { version, figureDrags:2, tableDrags:6, layoutCombinations:80, algorithmJumps:3 })
+    assert.deepEqual(packaged, { ...source, tableDrags:3 })
+  }
   const artifacts = [installer, portable, unpacked, blockmap, update].map((file, index) => {
     const data = fs.readFileSync(file)
     return { file, bytes:data.length, sha256:hash(data), ...binaries[index] }
   })
-  const report = { product:'PDFuck', version, platform:'Windows x64', buildFilesVerified:bundles.length, installerPayloadVerified:true,
+  const report = { product:'PDFuck', version, ...(resize ? { revision:'floating-window-resize' } : {}),
+    platform:'Windows x64', buildFilesVerified:bundles.length, installerPayloadVerified:true,
     source, packaged, portable:await portableSmoke(), artifacts }
   fs.writeFileSync(path.join(release, prefix + '-release.json'), JSON.stringify(report, null, 2) + '\n')
   fs.writeFileSync(path.join(release, prefix + '-SHA256SUMS.txt'), artifacts.map(({ file, sha256 }) =>

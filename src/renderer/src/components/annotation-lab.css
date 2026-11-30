@@ -14,7 +14,7 @@
   min-width: min(360px, calc(100vw - 16px));
   min-height: min(300px, calc(100vh - 16px));
   max-width: calc(100vw - 16px);
-  max-height: min(640px, var(--floating-max-height, calc(100vh - 112px)));
+  max-height: var(--floating-max-height, calc(100vh - 112px));
   box-sizing: border-box;
   resize: both;
   overflow: hidden;
@@ -27,7 +27,7 @@
 .annotation-lab-launch[data-window-state="open"] { border-color: var(--app-accent, #5575de); }
 .annotation-lab-launch[data-window-state="minimized"], .annotation-lab-settings-trigger[data-window-state="minimized"] { background: #fff1d6; border-color: #cf9b38; box-shadow: inset 3px 0 #cf9b38; }
 .theme-dark .annotation-lab-launch[data-window-state="minimized"], .theme-dark .annotation-lab-settings-trigger[data-window-state="minimized"] { background: #48391e; border-color: #c49a4b; }
-.automatic-custom-issue textarea { min-height: 70px; resize: vertical; max-height: 180px; }
+.automatic-custom-issue textarea { min-height: 70px; }
 .automatic-option-grid.automatic-scope-grid { grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); }
 .automatic-page-range { display: grid; gap: 7px; margin-top: 12px; min-width: 0; }
 .automatic-page-range > label { margin: 0; font-size: var(--ui-font-body); }
@@ -42,9 +42,9 @@
 .theme-dark .automatic-annotation-footer { border-color: #475a73; }
 .annotation-lab .annotation-lab-settings-backdrop, .annotation-lab .lab-modal-backdrop { padding-top: 88px; }
 .annotation-lab .lab-modal-backdrop { place-items: end; padding: 120px 16px 36px; }
-.annotation-lab .lab-modal-backdrop .lab-disclaimer { max-height: calc(100dvh - 156px); }
+.annotation-lab .lab-modal-backdrop .lab-disclaimer { max-height: var(--floating-max-height, calc(100dvh - 156px)); }
 .annotation-lab .annotation-lab-settings, .annotation-lab .lab-disclaimer { max-height: calc(100vh - 112px); overflow: hidden; -webkit-app-region: no-drag; }
-.tool-panel .drawing-board-window { z-index: 90; min-height: min(360px, calc(100vh - 112px)); max-height: calc(100vh - 112px); min-width: min(360px, calc(100vw - 16px)); -webkit-app-region: no-drag; }
+.tool-panel .drawing-board-window { z-index: 90; min-height: min(360px, calc(100vh - 112px)); max-height: var(--floating-max-height, calc(100vh - 112px)); min-width: min(360px, calc(100vw - 16px)); -webkit-app-region: no-drag; }
 .drawing-board-window > header { flex-shrink: 0; }
 .drawing-board-window > header .drawing-board-heading { flex: 1; }
 .annotation-lab .automatic-issue-grid { max-height: none; overflow: visible; }
@@ -83,7 +83,7 @@
 .annotation-lab .annotation-lab-settings.ai-model-settings { position: fixed; left: max(16px, calc((100vw - 980px) / 2)); top: 96px; right: auto; bottom: auto; width: min(980px, calc(100vw - 32px)); min-width: min(620px, calc(100vw - 16px)); min-height: min(420px, calc(100vh - 112px)); max-width: calc(100vw - 16px); max-height: var(--floating-max-height, calc(100vh - 112px)); box-sizing: border-box; resize: both; padding: 0; overflow: hidden; border-radius: 16px; }
 .annotation-lab .ai-model-settings > header { position: static; flex: none; margin: 0; padding: 16px 20px; border-bottom: 1px solid #dce3ef; background: inherit; cursor: move; touch-action: none; user-select: none; }
 .annotation-lab .ai-model-settings > header > b { font-size: var(--ui-font-title); line-height: 1.4; }
-.annotation-lab .ai-model-settings > .window-scroll-body { min-height: 0; overflow: auto; overflow-x: hidden; scrollbar-gutter: auto; padding: 18px 20px 0; }
+.annotation-lab .ai-model-settings > .window-scroll-body { display: flex; flex-direction: column; overflow-x: hidden; scrollbar-gutter: auto; padding: 18px 20px 0; }
 .annotation-lab .ai-settings-intro { display: grid; gap: 12px; margin-bottom: 24px; }
 .annotation-lab .ai-settings-intro .lab-settings-note { margin: 0; color: #657189; font-size: var(--ui-font-small); line-height: 1.65; }
 .annotation-lab .ai-active-model { display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; padding: 16px; background: #f6f8fb; border: 1px solid #e2e7ef; border-radius: 12px; }
@@ -91,15 +91,15 @@
 .annotation-lab .ai-active-model > div { flex: 1 1 220px; min-width: 0; display: grid; gap: 4px; }
 .annotation-lab .ai-active-model bdi { font-size: var(--ui-font-body); font-weight: 650; overflow-wrap: anywhere; }
 .annotation-lab .ai-active-model small { color: #657189; overflow-wrap: anywhere; }
-.annotation-lab .ai-settings-layout { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); align-items: start; gap: 20px; }
-.annotation-lab .ai-profile-list { display: grid; gap: 8px; }
+.annotation-lab .ai-settings-layout { display: grid; flex: 1 0 auto; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); gap: 20px; }
+.annotation-lab .ai-profile-list { display: grid; align-content: start; gap: 8px; }
 .annotation-lab .ai-profile-list > button { display: grid; gap: 5px; width: 100%; height: auto; min-width: 0; padding: 12px; text-align: start; border-radius: 10px; }
 .annotation-lab .ai-profile-list b, .annotation-lab .ai-profile-list small { overflow-wrap: anywhere; }
 .annotation-lab .ai-profile-list small { font-size: var(--ui-font-small); font-weight: 400; opacity: .8; }
 .annotation-lab .ai-profile-list .selected { border-color: var(--theme-accent, #5575de); background: color-mix(in srgb, var(--theme-accent, #5575de) 9%, white); box-shadow: inset 3px 0 var(--theme-accent, #5575de); }
 .annotation-lab .ai-profile-list button > span { justify-self: start; padding: 2px 6px; border-radius: 5px; color: #246047; background: #dcefe2; font-size: var(--ui-font-small); }
 .annotation-lab .ai-profile-list .ai-add-profile { display: block; text-align: center; border-style: dashed; }
-.annotation-lab .ai-profile-form { min-width: 0; }
+.annotation-lab .ai-profile-form { display: flex; flex-direction: column; min-width: 0; }
 .annotation-lab .ai-profile-heading { display: flex; align-items: end; gap: 10px; margin-bottom: 16px; }
 .annotation-lab .ai-profile-heading > label { flex: 1; }
 .annotation-lab .ai-profile-heading > button { flex: 0 1 160px; min-height: 36px; height: auto; padding: 7px 10px; }
@@ -117,7 +117,7 @@
 .annotation-lab .ai-advanced { margin-bottom: 16px; }
 .annotation-lab .ai-advanced > summary { padding: 10px 0; font-weight: 650; cursor: pointer; }
 .annotation-lab .ai-model-settings textarea { min-height: 100px; resize: vertical; }
-.annotation-lab .ai-model-settings .ai-profile-form footer { position: sticky; bottom: 0; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: 0; padding: 14px 0; background: #fff; border-top: 1px solid #dce3ef; z-index: 1; }
+.annotation-lab .ai-model-settings .ai-profile-form footer { position: sticky; bottom: 0; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: auto 0 0; padding: 14px 0; background: #fff; border-top: 1px solid #dce3ef; z-index: 1; }
 .annotation-lab .ai-model-settings .ai-profile-form footer > button { min-height: 36px; height: auto; padding: 7px 12px; }
 .theme-dark .annotation-lab .ai-active-model { background: #263448; border-color: #40516a; }
 .theme-dark .annotation-lab .ai-active-model > span { background: #20392f; color: #b3e6cd; }
@@ -142,4 +142,9 @@
 
 /* Keep intrinsic content heights; the shared body scrolls when a window is small. */
 .annotation-lab .ai-polish-window > .window-scroll-body > * { flex-shrink: 0; min-width: 0; }
-.annotation-lab .ai-polish-window > .window-scroll-body > .ai-polish-result { max-height: none; overflow: visible; overflow-wrap: anywhere; }
+.annotation-lab .ai-polish-window > .window-scroll-body > .ai-polish-result,
+.annotation-suggestion-inline > .ai-polish-result { flex: 1 0 auto; max-height: none; overflow: visible; overflow-wrap: anywhere; }
+:is(.ai-polish-window > .window-scroll-body, .annotation-suggestion-inline):has(> .ai-polish-result) > textarea { flex-grow: 0; }
+.automatic-annotation-window .automatic-issue-options { display: flex; flex: 1 0 auto; flex-direction: column; }
+.automatic-issue-options .automatic-custom-issue { display: flex; flex: 1 0 auto; flex-direction: column; }
+.automatic-issue-options .automatic-custom-issue textarea { flex: 1 0 auto; resize: none; }

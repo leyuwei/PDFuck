@@ -69,30 +69,26 @@ export function useFloatingWindow(active: unknown, bottomRight: boolean | 'end' 
   useLayoutEffect(() => {
     const element = ref.current
     if (!element || !active) return
+    const canResize = resizable || getComputedStyle(element).resize === 'both'
     const restoredPosition = (storageKey && positions.current.get(storageKey)) || readFloatingPosition(storageKey)
     moved.current = Boolean(restoredPosition)
     setPosition(restoredPosition)
-    const restored = resizable ? readFloatingSize(storageKey) : undefined
+    const restored = canResize ? readFloatingSize(storageKey) : undefined
     sizeRef.current = restored
     setSize(restored)
     const fit = () => {
       const bounds = element.getBoundingClientRect()
       const minTop = floatingTop()
       element.style.setProperty('--floating-max-height', `${Math.max(100, window.innerHeight - bounds.top - 8)}px`)
-      if (resizable) {
-        const nextSize = clampFloatingSize(sizeRef.current?.width ?? bounds.width, sizeRef.current?.height ?? bounds.height, window.innerWidth, window.innerHeight, minWidth, minHeight)
-        if (!sizeRef.current || sizeRef.current.width !== nextSize.width || sizeRef.current.height !== nextSize.height) {
-          sizeRef.current = nextSize
-          setSize(nextSize)
-        }
-        if (storageKey) {
-          try { localStorage.setItem(storageKey, JSON.stringify(nextSize)) } catch { /* storage is optional */ }
-        }
-      }
+      const availableHeight = Math.max(1, window.innerHeight - minTop - 8)
+      const requested = sizeRef.current
+      // Let content size a fresh window. Only apply an explicit size from a drag or saved geometry.
+      const fitted = requested && clampFloatingSize(requested.width, requested.height, window.innerWidth, availableHeight + 16, minWidth, minHeight)
+      if (fitted) setSize(current => current?.width === fitted.width && current.height === fitted.height ? current : fitted)
       setPosition((current) => {
         const anchored = bottomRight && !moved.current
-        const width = sizeRef.current?.width ?? element.offsetWidth
-        const height = sizeRef.current?.height ?? element.offsetHeight
+        const width = fitted?.width ?? bounds.width
+        const height = fitted?.height ?? Math.min(bounds.height, availableHeight)
         const anchorX = bottomRight === 'end' && document.documentElement.dir === 'rtl' ? 16 : window.innerWidth - width - 16
         const next = clampFloatingPosition(anchored ? anchorX : current?.left ?? bounds.left, anchored ? window.innerHeight - height - 36 : current?.top ?? bounds.top, width, height, window.innerWidth, window.innerHeight, minTop)
         return current?.left === next.left && current.top === next.top ? current : next
@@ -103,7 +99,6 @@ export function useFloatingWindow(active: unknown, bottomRight: boolean | 'end' 
       const r = element.getBoundingClientRect()
       return `${Math.abs(event.clientY-r.top) <= 7 ? 'n' : Math.abs(event.clientY-r.bottom) <= 7 ? 's' : ''}${Math.abs(event.clientX-r.left) <= 7 ? 'w' : Math.abs(event.clientX-r.right) <= 7 ? 'e' : ''}`
     }
-    const canResize = resizable || getComputedStyle(element).resize === 'both'
     const down = (event: PointerEvent) => {
       const edge = edgeAt(event)
       if (!canResize || event.button !== 0 || !edge) return
@@ -124,7 +119,6 @@ export function useFloatingWindow(active: unknown, bottomRight: boolean | 'end' 
       const width=Math.min(window.innerWidth-left-8,Math.max(minW,edge.includes('w')?resize.width+resize.left-left:resize.width+(edge.includes('e')?dx:0)))
       const height=Math.min(window.innerHeight-top-8,Math.max(minH,edge.includes('n')?resize.height+resize.top-top:resize.height+(edge.includes('s')?dy:0)))
       element.style.setProperty('--floating-max-height',`${Math.max(100,window.innerHeight-top-8)}px`)
-      element.style.maxHeight=`${Math.max(100,window.innerHeight-top-8)}px`
       const next={width,height}; sizeRef.current=next
       Object.assign(element.style,{width:`${width}px`,height:`${height}px`,left:`${left}px`,top:`${top}px`,right:'auto',bottom:'auto'})
       setSize(next); setPosition({left,top}); rememberPosition({left,top})
@@ -133,20 +127,14 @@ export function useFloatingWindow(active: unknown, bottomRight: boolean | 'end' 
     const up = (event: PointerEvent) => { if (!resize) return; resize=undefined; if(element.hasPointerCapture(event.pointerId))element.releasePointerCapture(event.pointerId) }
     element.addEventListener('pointerdown',down,true); element.addEventListener('pointermove',move,true); element.addEventListener('pointerup',up,true); element.addEventListener('pointercancel',up,true); element.addEventListener('lostpointercapture',up,true)
     fit()
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
-      if (resizable && element) {
-        const bounds = element.getBoundingClientRect()
-        const nextSize = clampFloatingSize(bounds.width, bounds.height, window.innerWidth, window.innerHeight, minWidth, minHeight)
-        sizeRef.current = nextSize
-        setSize((current) => current?.width === nextSize.width && current.height === nextSize.height ? current : nextSize)
-        if (storageKey) { try { localStorage.setItem(storageKey, JSON.stringify(nextSize)) } catch { /* storage is optional */ } }
-      }
-      fit()
-    })
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit)
     observer?.observe(element)
     window.addEventListener('resize', fit)
     return () => { observer?.disconnect(); window.removeEventListener('resize', fit); element.removeEventListener('pointerdown',down,true); element.removeEventListener('pointermove',move,true); element.removeEventListener('pointerup',up,true); element.removeEventListener('pointercancel',up,true); element.removeEventListener('lostpointercapture',up,true); element.style.cursor='' }
   }, [active, bottomRight, minHeight, minWidth, resizable, storageKey])
+  useLayoutEffect(() => {
+    if (active && position) ref.current?.style.setProperty('--floating-max-height', `${Math.max(100, window.innerHeight - position.top - 8)}px`)
+  }, [active, position])
   const style: CSSProperties | undefined = position || size ? { ...position, ...(size ? { width: size.width, height: size.height } : {}) } : undefined
   const moveTo = (left: number, top: number, requestedSize?: FloatingSize) => {
     const bounds = ref.current?.getBoundingClientRect()

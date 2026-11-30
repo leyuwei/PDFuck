@@ -57,7 +57,7 @@
   pointer-events: none;
 }
 .tool-panel-action.document-memo-launch[data-window-state="open"] { border-color: var(--theme-accent); }
-.modal.cache-settings { width: min(640px, calc(100vw - 28px)); height: min(560px, calc(100dvh - 132px)); padding: 0; color: var(--utility-ink); background: var(--utility-surface); }
+.modal.cache-settings.scroll-window { width: min(640px, calc(100vw - 28px)); max-height: min(560px, var(--floating-max-height, calc(100dvh - 132px))); padding: 0; color: var(--utility-ink); background: var(--utility-surface); }
 .modal.cache-settings > .window-scroll-body { padding: 0 16px 14px; }
 .cache-summary { display: grid; gap: 6px; padding: 13px 0 4px; color: var(--utility-muted); }
 .cache-summary p { margin: 0; }

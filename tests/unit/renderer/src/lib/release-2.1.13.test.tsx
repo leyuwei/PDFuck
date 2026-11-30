@@ -38,6 +38,26 @@ describe('2.1.13 import and floating-window contract', () => {
     await act(async () => reactRoot.unmount())
   })
 
+  it('lets fresh resizable windows follow their content until a size is chosen', async () => {
+    const key = 'pdfuck.test.window.auto-size'
+    localStorage.removeItem(key)
+    function Probe() {
+      const floating = useFloatingWindow(true, false, { storageKey: key, resizable: true })
+      return <div ref={floating.ref} style={floating.style} />
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(<Probe />))
+      expect((host.firstElementChild as HTMLElement).style.height).toBe('')
+      expect(localStorage.getItem(key)).toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
   it('keeps merge-from-files enabled without a document', async () => {
     const host = document.createElement('div'); document.body.append(host)
     const reactRoot = createRoot(host)
@@ -87,12 +107,12 @@ describe('2.1.13 import and floating-window contract', () => {
   })
 
   it('keeps resizable lab content balanced when extra height is available', () => {
-    const styles = source('src/renderer/src/styles.css')
+    const styles = source('src/renderer/src/styles.css').replaceAll('\r\n', '\n')
     const annotationCss = source('src/renderer/src/components/annotation-lab.css')
 
     expect(styles).toContain('.ai-polish-window > .window-scroll-body {\n  display: flex;')
     expect(styles).toContain('flex-direction: column;\n  gap: 12px;')
-    expect(styles).toContain('.ai-polish-window > .window-scroll-body > textarea {\n  flex: 1 1 220px;')
+    expect(styles).toContain('.ai-polish-window > .window-scroll-body > textarea {\n  flex: 1 0 110px;')
     expect(styles).toContain('min-height: 110px;')
     expect(styles).toContain('padding: 16px 20px 20px;')
     expect(styles).toContain('scrollbar-gutter: auto;')
