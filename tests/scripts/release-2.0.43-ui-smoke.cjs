@@ -35,7 +35,7 @@ async function launch() {
 
 async function installCaptures(app) {
   await app.evaluate(({ ipcMain }, fixture) => {
-    globalThis.__pdfuck2043 = { saves: [], prints: [] }
+    globalThis.__pdfuck2043 = { saves: [], prints: [], staged: [] }
     ipcMain.removeHandler('pdf:save')
     ipcMain.removeHandler('pdf:list-printers')
     ipcMain.removeHandler('pdf:print')
@@ -48,6 +48,21 @@ async function installCaptures(app) {
       globalThis.__pdfuck2043.prints.push({ options: request.options, bytes: request.data.length, data: Buffer.from(request.data).toString('base64') })
       return { status: 'printed' }
     })
+    for (const channel of ['begin', 'append', 'submit', 'cancel']) ipcMain.removeHandler('pdf:print-' + channel)
+    ipcMain.handle('pdf:print-begin', (_event, settings) => {
+      globalThis.__pdfuck2043.printOptions = settings.options
+      globalThis.__pdfuck2043.staged = []
+      return 'print-test-job'
+    })
+    ipcMain.handle('pdf:print-append', (_event, _job, data) => {
+      globalThis.__pdfuck2043.staged.push(Buffer.from(data).toString('base64'))
+    })
+    ipcMain.handle('pdf:print-submit', () => {
+      const captured = globalThis.__pdfuck2043
+      captured.prints.push({ options: captured.printOptions, chunks: captured.staged })
+      return { status: 'printed' }
+    })
+    ipcMain.handle('pdf:print-cancel', () => {})
     globalThis.__pdfuck2043.fixture = fixture
   }, files[0])
 }
@@ -206,13 +221,15 @@ async function main() {
     await printDialog.locator('.print-printer-select').waitFor()
     assert.equal(await printDialog.locator('.print-quality-select').inputValue(), '300', 'memory-safe print quality is not the default')
     await printDialog.locator('.print-dialog-actions button.primary').click()
-    const prints = await waitForCapture(app, 'prints', 5)
-    assert.equal(prints.length, 5, 'twenty one-up pages should be dispatched as five bounded jobs')
+    const prints = await waitForCapture(app, 'prints', 1)
+    assert.equal(prints.length, 1, 'twenty one-up pages should be dispatched as a single job')
+    const [request] = prints
+    assert.equal(request.options.copies, 1)
+    assert.equal(request.options.quality, 300)
+    assert.equal(request.chunks.length, 5)
     let printedPages = 0
-    for (const request of prints) {
-      assert.equal(request.options.copies, 1)
-      assert.equal(request.options.quality, 300)
-      const document = await PDFDocument.load(Buffer.from(request.data, 'base64'))
+    for (const chunk of request.chunks) {
+      const document = await PDFDocument.load(Buffer.from(chunk, 'base64'))
       assert.ok(document.getPageCount() <= 4, `print batch retained too many sheets: ${document.getPageCount()}`)
       printedPages += document.getPageCount()
     }
@@ -220,7 +237,7 @@ async function main() {
 
     fs.mkdirSync(path.join(root, 'tests/output', 'playwright'), { recursive: true })
     await page.screenshot({ path: path.join(root, 'tests/output', 'playwright', `release-2.0.43${process.env.PDFUCK_SMOKE_EXECUTABLE ? '-packaged' : ''}.png`) })
-    console.log(JSON.stringify({ release2043: 'passed', packaged: Boolean(process.env.PDFUCK_SMOKE_EXECUTABLE), textResize: true, temporaryShortcutSaveAs: true, pageManagerWheel: true, adaptiveTabs: true, watermarkPreview: preview, printBatches: prints.length }, null, 2))
+    console.log(JSON.stringify({ release2043: 'passed', packaged: Boolean(process.env.PDFUCK_SMOKE_EXECUTABLE), textResize: true, temporaryShortcutSaveAs: true, pageManagerWheel: true, adaptiveTabs: true, watermarkPreview: preview, printJobs: prints.length }, null, 2))
   } finally {
     if (app) {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy())).catch(() => undefined)

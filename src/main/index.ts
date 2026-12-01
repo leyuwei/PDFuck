@@ -10,7 +10,9 @@ import { clearQueuedRuntimeCaches, diskCacheEntries, queueRuntimeCacheRemoval, r
 import type { CacheEntry, CacheRemoval } from '../shared/cache'
 import type { ResourceAction } from '../shared/resources'
 import { LocalGrammarEngine } from './grammar'
-import { prepareMacosPrinterData } from './macos-printing'
+import { printWithMacosCups } from './macos-printing'
+import { PrintJobFiles } from './print-job-files'
+import { PrintQueueError } from './print-queue-status'
 import { createLabReport } from './lab-report'
 import { readTextDocument, renderMarkdownPdf } from './markdown'
 import { renderPageText } from './page-text'
@@ -25,28 +27,28 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, safeS
 import { PDFDocument } from 'pdf-lib'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, open, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { basename, delimiter, dirname, extname, join, parse, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
-import type { AiRequest, AiResponse, DetachedPdfDocument, DetachedWindowPosition, ExportRequest, ImageImportFile, PdfImportFile, PdfPasswordUpdate, PrinterDescriptor, PrintPdfRequest, PrintPdfResult, ReadingPosition, RecentPdf, SavePdfRequest, UpdateCheckResult, WindowDocumentState } from '../shared/contracts'
+import type { AiRequest, AiResponse, DetachedPdfDocument, DetachedWindowPosition, ExportRequest, ImageImportFile, PdfImportFile, PdfPasswordUpdate, PrinterDescriptor, PrintJobSettings, PrintPdfRequest, PrintPdfResult, ReadingPosition, RecentPdf, SavePdfRequest, UpdateCheckResult, WindowDocumentState } from '../shared/contracts'
 import { nativeWindowTitle } from '../shared/window-session'
 import { isInterfaceLanguage, translateMessage, type InterfaceLanguage, type TranslationKey } from '../shared/i18n-catalogue'
 import { compareVersions } from '../shared/version'
 import { PdfPasswordStore } from './pdf-password-store'
 import { atomicWrite } from './atomic-write'
 import { convertOfficeDocument, OfficeImportError, officeImportSourceFormat } from './office-import'
-import { buildDirectPrintOptions, buildMacosCupsPrintArguments, cupsDuplexOptionFromCapabilities, describePrinters, setPrinterDuplexSupport, validPrintOptions, waitForStablePrintPreview, windowsPrinterPreferencesArguments } from './print-settings'
+import { buildDirectPrintOptions, describePrinters, setPrinterDuplexSupport, validPrintOptions, waitForStablePrintPreview, windowsPrinterPreferencesArguments } from './print-settings'
 import { requiresSaveAs } from './save-pdf'
-import { listWindowsPrinters, printPdfWithWindowsDriver, validateWindowsPrintBackend } from './windows-printing'
+import { buildNativePrintJobOptions, listWindowsPrinters, validateWindowsPrintBackend } from './windows-printing'
 import { returnFocusToWindow, showAndFocusWindow } from './window-focus'
 import { validExternalLink } from './external-links'
 import { PdfRangeFiles, removePdfScratch } from './pdf-range-files'
 import { LARGE_PDF_THRESHOLD } from '../shared/contracts'
 import type { DesktopApi, ExportPage, LargePdfOutput, RasterExportFormat } from '../shared/contracts'
-import { bundledQpdf, largePageNumbers, largePdfPageCount, readLargePages, writeLargeEps, writeLargeOutput } from './large-pdf-operations'
+import { bundledQpdf, combinePrintChunks, largePageNumbers, largePdfPageCount, readLargePages, writeLargeEps, writeLargeOutput } from './large-pdf-operations'
 
 let grammarEngine:LocalGrammarEngine|undefined
 let cacheClearing = false
@@ -404,6 +406,7 @@ async function refreshMacPdfAssociation(): Promise<void> {
 }
 
 const pdfRangeFiles = new PdfRangeFiles()
+const printJobFiles = new PrintJobFiles()
 const rasterExports = new Map<string, { owner: number; format: RasterExportFormat; target: string; pages: Set<number>; many: boolean }>()
 const qpdfCommand = () => bundledQpdf(process.resourcesPath, join(__dirname, '../..'))
 let pdfiumTail: Promise<unknown> = Promise.resolve()
@@ -599,84 +602,101 @@ async function openPrinterSettings(printerName: string, parent: BrowserWindow): 
   }
 }
 
-async function printPdf(request: PrintPdfRequest, parent: BrowserWindow): Promise<PrintPdfResult> {
+function checkedPrintSettings(request: PrintJobSettings, parent: BrowserWindow): PrintJobSettings {
   const language = requireWindowSession(parent.webContents).interfaceLanguage
-  if (!request.data?.length) throw new Error(nativeText(language, "ui.theCurrentPdfHasNoPrintableContent"))
-  if (!validPrintOptions(request.options)) throw new Error(nativeText(language, "ui.thePrintSettingsAreInvalid"))
+  if (!validPrintOptions(request?.options)) throw new Error(nativeText(language, "ui.thePrintSettingsAreInvalid"))
   if (typeof request.printerName !== 'string' || !request.printerName || request.printerName.length > 512 || request.printerName.includes('\0')) throw new Error(nativeText(language, "ui.selectAnAvailablePrinter"))
-  if (nativePrintBusy || (printWindow && !printWindow.isDestroyed())) throw new Error(nativeText(language, "ui.aPrintJobIsAlreadyBeingDispatchedPleaseWait"))
-  const printers = await listPrinters(parent.webContents)
-  const printer = printers.find((candidate) => candidate.name === request.printerName)
-  if (!printer) throw new Error(nativeText(language, "ui.theSelectedPrinterIsUnavailableRefreshTheListAndTry"))
-  if (request.options.duplex !== 'simplex' && printer.supportsDuplex === false) throw new Error(nativeText(language, "ui.theSelectedPrinterDoesNotSupportDuplexPrinting"))
-  const temporary = join(app.getPath('temp'), `PDFuck-print-${randomUUID()}.pdf`)
-  if (process.platform === 'win32') {
-    if (nativePrintBusy) throw new Error(nativeText(language, "ui.aPrintJobIsAlreadyBeingDispatchedPleaseWait"))
-    nativePrintBusy = true
-    try {
-      await writeFile(temporary, request.data)
-      await printPdfWithWindowsDriver(temporary, printer.name, request.options, { appPath: app.getAppPath(), temporaryPath: app.getPath('temp') })
-      return { status: 'printed' }
-    } catch (error) {
-      console.error('Native Windows print dispatch failed.', error)
-      throw new Error(nativeText(language, "ui.theNativePrintJobCouldNotBeDispatchedCheckThe"))
-    } finally {
-      nativePrintBusy = false
-      await unlink(temporary).catch(() => undefined)
-      await unlink(temporary + '.urf').catch(() => undefined)
-      returnFocusToWindow(parent)
+  const name = basename(typeof request.name === 'string' ? request.name : '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 240) || 'document.pdf'
+  return { name, printerName: request.printerName, options: request.options }
+}
+
+function printWithWindowsWorker(files: string[], settings: PrintJobSettings): Promise<void> {
+  const appPath = app.isPackaged ? app.getAppPath() : join(__dirname, '../..')
+  const unpacked = (path: string) => path.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
+  const dll = unpacked(join(appPath, 'node_modules/windows-pdf-printer-native/bin/pdfium.dll'))
+  return new Promise((resolvePrint, rejectPrint) => {
+    const worker = utilityProcess.fork(unpacked(join(__dirname, 'windows-print-worker.js')), [], { stdio: 'ignore', serviceName: 'PDFuck print' })
+    const done = (error?: string, queueError?: boolean) => {
+      worker.removeAllListeners()
+      worker.kill()
+      if (error) rejectPrint(Object.assign(new Error(error), { queueError }))
+      else resolvePrint()
     }
-  }
-  if (process.platform === 'darwin') {
-    nativePrintBusy = true
-    try {
-      await writeFile(temporary, request.data)
-      let duplexOption = null
-      try {
-        const { stdout } = await execFileAsync('/usr/bin/lpoptions', ['-p', printer.name, '-l'], { windowsHide: true, timeout: 5000, maxBuffer: 256 * 1024 })
-        duplexOption = cupsDuplexOptionFromCapabilities(stdout)
-      } catch { /* Keep the IPP-standard fallback when driver capabilities cannot be queried. */ }
-      const printable = await prepareMacosPrinterData(temporary, temporary + '.urf', printer.name, request.options, duplexOption)
-      await execFileAsync('/usr/bin/lp', buildMacosCupsPrintArguments(request.options, printer.name, printable, duplexOption), { windowsHide: true, timeout: 30000 })
-      return { status: 'printed' }
-    } catch (error) {
-      console.error('CUPS print dispatch failed.', error)
-      throw new Error(nativeText(language, "ui.thePrinterCouldNotReceiveTheJobCheckItsConnection"))
-    } finally {
-      nativePrintBusy = false
-      await unlink(temporary).catch(() => undefined)
-      await unlink(temporary + '.urf').catch(() => undefined)
-      returnFocusToWindow(parent)
-    }
-  }
-  await writeFile(temporary, request.data)
-  const window = new BrowserWindow({
-    width: 900, height: 720, show: false, skipTaskbar: true, parent, autoHideMenuBar: true, paintWhenInitiallyHidden: true,
-    title: `${nativeText(language, "ui.print")} - ${basename(request.name || 'document.pdf')}`,
-    webPreferences: { plugins: true, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false }
+    worker.once('message', (message: { success?: boolean; error?: string; queueError?: boolean }) => done(message.success ? undefined : message.error || 'Windows print failed', message.queueError))
+    worker.once('exit', (code) => done(`Windows print worker exited (${code})`))
+    worker.once('error', () => done('Windows print worker failed'))
+    worker.postMessage({ appPath, dll, files, name:settings.name, printer:settings.printerName, options:buildNativePrintJobOptions(settings.options), requested: settings.options })
   })
-  printWindow = window
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+}
+
+async function dispatchPrintJob({ folder, files, settings }: { folder: string; files: string[]; settings: PrintJobSettings }, parent: BrowserWindow): Promise<PrintPdfResult> {
+  const language = requireWindowSession(parent.webContents).interfaceLanguage
+  if (nativePrintBusy || (printWindow && !printWindow.isDestroyed())) throw new Error(nativeText(language, "ui.aPrintJobIsAlreadyBeingDispatchedPleaseWait"))
+  nativePrintBusy = true
   try {
-    await window.loadURL(pathToFileURL(temporary).href)
-    const ready = await waitForStablePrintPreview(
-      async () => (await window.webContents.capturePage()).toPNG(),
-      (milliseconds) => new Promise((resolveReady) => setTimeout(resolveReady, milliseconds))
-    )
-    if (!ready) throw new Error(nativeText(language, "ui.thePrintContentCouldNotBeLoadedPleaseTryAgain"))
-    return await new Promise<PrintPdfResult>((resolvePrint, rejectPrint) => {
-      window.webContents.print(buildDirectPrintOptions(request.options, printer.name), (success, failureReason) => {
-        if (success) resolvePrint({ status: 'printed' })
-        else rejectPrint(new Error(failureReason || nativeText(language, "ui.thePrinterCouldNotReceiveTheJobCheckItsConnection")))
-      })
+    const printers = await listPrinters(parent.webContents)
+    const printer = printers.find(candidate => candidate.name === settings.printerName)
+    if (!printer) throw new Error(nativeText(language, "ui.theSelectedPrinterIsUnavailableRefreshTheListAndTry"))
+    if (settings.options.duplex !== 'simplex' && printer.supportsDuplex === false) throw new Error(nativeText(language, "ui.theSelectedPrinterDoesNotSupportDuplexPrinting"))
+    if (process.platform === 'win32') {
+      try { await printWithWindowsWorker(files, settings); return { status: 'printed' } }
+      catch (error) {
+        console.error('Native Windows print dispatch failed.', error)
+        const message = nativeText(language, (error as { queueError?: boolean }).queueError ? "ui.printQueueReportedAnError" : "ui.theNativePrintJobCouldNotBeDispatchedCheckThe")
+        const detail = error instanceof Error ? error.message.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 240) : ''
+        throw new Error(detail ? message + '\n' + detail : message)
+      }
+    }
+    const printable = files.length === 1 ? files[0] : join(folder, 'document.pdf')
+    if (files.length > 1) await combinePrintChunks(qpdfCommand(), files, printable)
+    if (process.platform === 'darwin') {
+      try {
+        await printWithMacosCups(printable, join(folder, 'document.urf'), printer.name, settings.name, settings.options)
+        return { status: 'printed' }
+      } catch (error) {
+        console.error('CUPS print dispatch failed.', error)
+        throw new Error(nativeText(language, error instanceof PrintQueueError ? "ui.printQueueReportedAnError" : "ui.thePrinterCouldNotReceiveTheJobCheckItsConnection"))
+      }
+    }
+    const window = new BrowserWindow({
+      width: 900, height: 720, show: false, skipTaskbar: true, parent, autoHideMenuBar: true, paintWhenInitiallyHidden: true,
+      title: settings.name,
+      webPreferences: { plugins: true, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false }
     })
+    printWindow = window
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    try {
+      await window.loadURL(pathToFileURL(printable).href)
+      const ready = await waitForStablePrintPreview(
+        async () => (await window.webContents.capturePage()).toPNG(),
+        (milliseconds) => new Promise((resolveReady) => setTimeout(resolveReady, milliseconds))
+      )
+      if (!ready) throw new Error(nativeText(language, "ui.thePrintContentCouldNotBeLoadedPleaseTryAgain"))
+      return await new Promise<PrintPdfResult>((resolvePrint, rejectPrint) => {
+        window.webContents.print(buildDirectPrintOptions(settings.options, printer.name), (success, failureReason) => {
+          if (success) resolvePrint({ status: 'printed' })
+          else rejectPrint(new Error(failureReason || nativeText(language, "ui.thePrinterCouldNotReceiveTheJobCheckItsConnection")))
+        })
+      })
+    } finally {
+      if (!window.isDestroyed()) window.destroy()
+      if (printWindow === window) printWindow = null
+    }
   } finally {
-    if (!window.isDestroyed()) window.destroy()
-    if (printWindow === window) printWindow = null
-    await unlink(temporary).catch(() => undefined)
-      await unlink(temporary + '.urf').catch(() => undefined)
+    nativePrintBusy = false
     returnFocusToWindow(parent)
   }
+}
+
+async function printPdf(request: PrintPdfRequest, parent: BrowserWindow): Promise<PrintPdfResult> {
+  const settings = checkedPrintSettings(request, parent)
+  if (!request.data?.length) throw new Error(nativeText(requireWindowSession(parent.webContents).interfaceLanguage, "ui.theCurrentPdfHasNoPrintableContent"))
+  const owner = parent.webContents.id
+  const id = printJobFiles.begin(owner, app.getPath('temp'), settings)
+  try {
+    await printJobFiles.append(owner, id, request.data)
+    return await printJobFiles.submit(owner, id, job => dispatchPrintJob(job, parent))
+  } finally { await printJobFiles.cancel(owner, id) }
 }
 
 function safeDetachedPosition(position?: DetachedWindowPosition): Partial<Electron.BrowserWindowConstructorOptions> {
@@ -765,6 +785,7 @@ function createAppWindow(options: { initialPaths?: string[]; detachedDocument?: 
   window.webContents.once('destroyed', () => {
     cancelOcr(ocrOwner); resourceService?.manager.closeOwner(ocrOwner); pdfRangeFiles.closeOwner(ocrOwner)
     for (const [id, job] of rasterExports) if (job.owner === ocrOwner) rasterExports.delete(id)
+    void printJobFiles.closeOwner(ocrOwner)
   })
   window.on('closed', () => {
     windowSessions.delete(webContentsId)
@@ -1211,6 +1232,20 @@ app.whenReady().then(async () => {
   ipcMain.handle('pdf:list-printers', (event) => listPrinters(requireMainWindow(event.sender).webContents))
   ipcMain.handle('pdf:open-printer-settings', (event, printerName: string) => openPrinterSettings(printerName, requireMainWindow(event.sender)))
   ipcMain.handle('pdf:print', (event, request: PrintPdfRequest) => printPdf(request, requireMainWindow(event.sender)))
+  ipcMain.handle('pdf:print-begin', (event, settings: PrintJobSettings) =>
+    printJobFiles.begin(event.sender.id, app.getPath('temp'), checkedPrintSettings(settings, requireMainWindow(event.sender))))
+  ipcMain.handle('pdf:print-append', (event, id: string, data: Uint8Array) => {
+    requireMainWindow(event.sender)
+    return printJobFiles.append(event.sender.id, id, data)
+  })
+  ipcMain.handle('pdf:print-submit', (event, id: string) => {
+    const parent = requireMainWindow(event.sender)
+    return printJobFiles.submit(event.sender.id, id, job => dispatchPrintJob(job, parent))
+  })
+  ipcMain.handle('pdf:print-cancel', (event, id: string) => {
+    requireMainWindow(event.sender)
+    return printJobFiles.cancel(event.sender.id, id)
+  })
   ipcMain.handle('pdf:export-lab-report', async (event, request: LabReportRequest) => {
     const session = requireWindowSession(event.sender)
     const bytes = await createLabReport(request)

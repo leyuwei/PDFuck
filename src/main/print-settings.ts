@@ -13,6 +13,8 @@ export function validPrintOptions(value: unknown): value is PrintPdfOptions {
     && Number.isInteger(options.columns) && Number(options.columns) >= 1 && Number(options.columns) <= 6
     && typeof options.scale === 'number' && Number.isFinite(options.scale) && options.scale >= 25 && options.scale <= 200
     && typeof options.frame === 'boolean'
+    && (options.grayscale === undefined || typeof options.grayscale === 'boolean')
+    && (options.reverseOrder === undefined || typeof options.reverseOrder === 'boolean')
 }
 
 /**
@@ -32,6 +34,7 @@ export function buildDirectPrintOptions(options: PrintPdfOptions, printerName: s
     pagesPerSheet: 1,
     margins: { marginType: 'none' }
   }
+  if (options.grayscale) printOptions.color = false
   if (options.orientation !== 'auto') printOptions.landscape = options.orientation === 'landscape'
   return printOptions
 }
@@ -62,7 +65,7 @@ export function cupsDuplexSupportFromCapabilities(output: string): boolean | nul
   return choices.length && choices.every((choice) => ['none', 'off', 'one-sided'].includes(choice)) ? false : null
 }
 
-export function buildMacosCupsPrintArguments(options: PrintPdfOptions, printerName: string, pdfPath: string, duplexOption: CupsDuplexOption | null = null): string[] {
+export function buildMacosCupsPrintArguments(options: PrintPdfOptions, printerName: string, pdfPath: string, duplexOption: CupsDuplexOption | null = null, title?: string): string[] {
   const media: Record<PrintPdfOptions['pageSize'], string> = {
     A3: 'iso_a3_297x420mm', A4: 'iso_a4_210x297mm', A5: 'iso_a5_148x210mm',
     Letter: 'na_letter_8.5x11in', Legal: 'na_legal_8.5x14in', Tabloid: 'na_tabloid_11x17in'
@@ -82,8 +85,11 @@ export function buildMacosCupsPrintArguments(options: PrintPdfOptions, printerNa
     '-o', `print-quality=${options.quality === 150 ? 3 : options.quality === 300 ? 4 : 5}`,
     '-o', `collate=${options.copies > 1 ? 'true' : 'false'}`
   ]
+  if (options.grayscale) arguments_.push('-o', 'print-color-mode=monochrome')
   if (duplexOption?.name === 'Duplex') arguments_.push('-o', `sides=${sides[options.duplex]}`)
+  if (options.copies > 1) arguments_.push('-o', 'multiple-document-handling=separate-documents-collated-copies')
   if (options.orientation !== 'auto') arguments_.push('-o', `orientation-requested=${options.orientation === 'landscape' ? 4 : 3}`)
+  if (title) arguments_.push('-t', title, '--')
   arguments_.push(pdfPath)
   return arguments_
 }

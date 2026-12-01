@@ -18,7 +18,6 @@ interface NativePrinterInfo {
 interface NativePrinterCapabilities { supportsDuplex: boolean }
 
 interface NativePrinterInstance {
-  print(path: string, options: NativePrintJobOptions): Promise<void>
   setCacheEnabled(enabled: boolean): void
 }
 
@@ -42,6 +41,7 @@ export interface NativePrintJobOptions {
   duplex: number
   orientation: number
   quality: number
+  grayscale?: boolean
 }
 
 const PAPER_AREA_INCHES: Record<PrintPdfOptions['pageSize'], number> = {
@@ -135,32 +135,9 @@ export function buildNativePrintJobOptions(options: PrintPdfOptions): NativePrin
     // Automatic jobs are normalized to portrait media by the renderer while
     // retaining each sheet's optimal visible orientation.
     orientation: options.orientation === 'landscape' ? 2 : 1,
-    quality: boundedNativePrintQuality(options)
+    quality: boundedNativePrintQuality(options),
+    ...(options.grayscale ? { grayscale: true } : {})
   }
-}
-
-/**
- * The native module repeats pages inside one GDI document. Keep hardware-duplex
- * copies in separate jobs so an odd-page document cannot pair two copies on one sheet.
- */
-export function buildNativePrintJobs(options: PrintPdfOptions): NativePrintJobOptions[] {
-  const job = buildNativePrintJobOptions(options)
-  if (options.duplex === 'simplex' || options.copies === 1) return [job]
-  return Array.from({ length: options.copies }, () => ({ ...job, copies: 1, collate: false }))
-}
-
-export async function printPdfWithWindowsDriver(
-  pdfPath: string,
-  printerName: string,
-  options: PrintPdfOptions,
-  paths: NativePrintingPaths
-): Promise<void> {
-  const native = await loadNativeModule()
-  await preparePdfium(paths)
-  const printer = new native.PDFPrinter(printerName)
-  // A long document should retain only the current raster page at the selected DPI.
-  printer.setCacheEnabled(false)
-  for (const job of buildNativePrintJobs(options)) await printer.print(pdfPath, job)
 }
 
 /** Package smoke test: load DLLs and bind a real device without creating a print job. */

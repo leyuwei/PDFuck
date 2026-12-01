@@ -1,5 +1,13 @@
 # PDFuck macOS / Windows 打包指引
 
+**2.2.7 打印纸张设置修订（Windows x64）**。新增灰度和倒序打印，保留版本号并重新生成安装版和便携版。验收范围见 [灰度与倒序打印验收](tests/docs/VALIDATION-2.2.7-paper-options.md)。
+
+**2.2.7 Electron 打印进程修复（Windows x64）**。修复 URF 位图读取崩溃、通用队列无效元数据，并显示具体打印错误。HP 实机长边双面试打通过，另核对五类 Windows 队列的只读路由。见 [2.2.7 打印验收](tests/docs/VALIDATION-2.2.7.md)。
+
+**2.2.6 PCLm 打印兼容修复（Windows x64）**。通过设备声明的格式选择 URF 兼容路径，保留其他队列的现有驱动，区分入队和设备报错，并检查 macOS AirPrint 过滤输出。Windows 安装版及便携版通过打印专项和包内资源验收。见 [打印兼容性验收](tests/docs/VALIDATION-2.2.6.md)。
+
+**2.2.5 整份送印与双面打印（Windows x64）**。普通和大 PDF 均按一份文档作业送入系统队列，保留内部的分批排版，Windows 与 macOS 支持长边和短边双面。Windows 安装版和便携版已打包，新增定向测试、实装驱动回读及虚拟打印通过。macOS 包待在 Mac 构建。见 [打印验收](tests/docs/VALIDATION-2.2.5.md)。
+
 **2.2.4 浮窗尺寸修订（Windows x64）**。批注编辑区和 Markdown 预览随窗口伸缩，翻译结果和 AI 工作区使用可用高度。沿用 2.2.4 版本号，重建安装版、便携版和校验清单。见 [浮窗尺寸验收](tests/docs/VALIDATION-2.2.4.md#浮窗尺寸修订)。
 
 **2.2.4 框选、算法关联和浮窗标题（Windows x64）**。修复跨栏长图注和表格单元格框选，将编号算法加入现有图表识别和正文跳转，统一浮窗标题样式。按本轮要求执行新增专项、图表与框选回归、类型检查和直接生产构建。见 [2.2.4 验收记录](tests/docs/VALIDATION-2.2.4.md)。

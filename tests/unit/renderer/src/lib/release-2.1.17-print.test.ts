@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { PDFDocument, PDFName } from 'pdf-lib'
-vi.mock('../../../../../src/renderer/src/lib/export', () => ({ exportPdfPages: vi.fn(async () => [{data: Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=', 'base64')),pageNumber:1}]) }))
+vi.mock('../../../../../src/renderer/src/lib/export', () => ({ exportPdfPages: vi.fn(async () => [1, 2].map(pageNumber => ({data: Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=', 'base64')),pageNumber}))) }))
 import { rasterizeMacPrintJob } from '../../../../../src/renderer/src/lib/macos-print-raster'
 import { exportPdfPages } from '../../../../../src/renderer/src/lib/export'
 import { PdfDocumentModel } from '../../../../../src/renderer/src/lib/pdf-document'
@@ -13,7 +13,7 @@ describe('2.1.17 print and annotation persistence', () => {
     const output=await PDFDocument.load(await rasterizeMacPrintJob(await source.save()))
     expect(output.getPages().map(p=>p.getSize())).toEqual(source.getPages().map(p=>p.getSize()))
     for(const p of output.getPages()) expect(p.node.Resources()?.lookup(PDFName.of('Font'))?.toString()).toBe('<<\n>>')
-    expect(vi.mocked(exportPdfPages).mock.calls.map(c=>c[4])).toEqual([[0],[1]])
+    expect(vi.mocked(exportPdfPages)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(exportPdfPages).mock.calls.every(c=>c[2]===300)).toBe(true)
   })
   it('deletes a native annotation from serialized pages idempotently', async () => {

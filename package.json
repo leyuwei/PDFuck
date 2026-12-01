@@ -1,6 +1,6 @@
 {
   "name": "pdfuck",
-  "version": "2.2.4",
+  "version": "2.2.7",
   "description": "支持 PDF、Markdown 与 TXT 的跨平台写作、阅读、编辑、批注与 AI 文档工具",
   "main": "out/main/index.js",
   "author": "github@leyuwei",
@@ -172,6 +172,8 @@
       "node_modules/{pdf-lib,@pdf-lib,pako,tslib}/**/*",
       "out/main/ocr-worker.js",
       "out/main/pdfium-render-worker.js",
+      "out/main/windows-print-worker.js",
+      "out/main/chunks/**",
       "node_modules/windows-pdf-printer-native/bin/pdfium.dll"
     ],
     "win": {

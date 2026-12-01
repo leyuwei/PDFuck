@@ -55,6 +55,11 @@ async function writeQpdf(command: string, folder: string, input: string, output:
   await qpdf(command, ['@' + argsFile])
 }
 
+/** Assemble imposed sides in order without loading their image streams into JS. */
+export async function combinePrintChunks(command: string, files: string[], output: string): Promise<void> {
+  await writeQpdf(command, dirname(output), '--empty', output, ['--pages', ...files, '--'])
+}
+
 export async function readLargePages(command: string, input: string, pages: number[]): Promise<Uint8Array> {
   const count = await largePdfPageCount(command, input)
   const selected = largePageNumbers(pages, count)

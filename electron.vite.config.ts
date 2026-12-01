@@ -13,7 +13,8 @@ export default defineConfig({
     build: { rollupOptions: { input: {
       index: resolve(__dirname, 'src/main/index.ts'),
       'ocr-worker': resolve(__dirname, 'src/main/ocr-worker.ts'),
-      'pdfium-render-worker': resolve(__dirname, 'src/main/pdfium-render-worker.ts')
+      'pdfium-render-worker': resolve(__dirname, 'src/main/pdfium-render-worker.ts'),
+      'windows-print-worker': resolve(__dirname, 'src/main/windows-print-worker.ts')
     } } }
   },
   preload: {

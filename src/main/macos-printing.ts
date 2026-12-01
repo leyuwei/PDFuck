@@ -1,9 +1,11 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readFile, writeFile } from 'node:fs/promises'
+import { open, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { PrintPdfOptions } from '../shared/contracts'
-import { buildMacosCupsPrintArguments, type CupsDuplexOption } from './print-settings'
+import { validUrfHeader } from './urf-print'
+import { hasPrintFailureReason, PrintQueueError } from './print-queue-status'
+import { buildMacosCupsPrintArguments, cupsDuplexOptionFromCapabilities, type CupsDuplexOption } from './print-settings'
 
 export function cupsSupportsUrf(ppd: string): boolean {
   return /^\*cupsFilter2?:\s*"image\/urf\s/im.test(ppd)
@@ -16,9 +18,53 @@ export async function prepareMacosPrinterData(pdfPath: string, rasterPath: strin
   if(!cupsSupportsUrf(ppd))return pdfPath
   const job=buildMacosCupsPrintArguments(options,printer,pdfPath,duplex)
   const flags:string[]=[]
-  for(let i=0;i<job.length;i++) if(job[i]==='-o') { flags.push('-o',job[++i]) }
-  const {stdout}=await promisify(execFile)('/usr/sbin/cupsfilter',['-p',ppdPath,'-i','application/pdf','-m','image/urf',...flags,'-o',`Resolution=${options.quality}dpi`,pdfPath],{encoding:'buffer',timeout:120000,maxBuffer:128*1024*1024})
-  if(stdout.subarray(0,8).toString('ascii')!=='UNIRAST\0')throw new Error('macOS did not produce valid AirPrint raster data.')
-  await writeFile(rasterPath,stdout,{mode:0o600})
+  for(let i=0;i<job.length;i++) if(job[i]==='-o') {
+    const option = job[++i]
+    if (!/^(collate|multiple-document-handling)=/.test(option)) flags.push('-o', option)
+  }
+  const file = await open(rasterPath, 'w+', 0o600)
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn('/usr/sbin/cupsfilter', ['-p', ppdPath, '-i', 'application/pdf', '-m', 'image/urf',
+        '-n', '1', ...flags, pdfPath],
+      { stdio: ['ignore', file.fd, 'ignore'], signal: AbortSignal.timeout(600_000) })
+      let failure: Error | undefined
+      child.on('error', error => { failure = error })
+      child.once('close', code => code === 0 ? resolve() : reject(failure ?? new Error('macOS could not prepare the AirPrint document')))
+    })
+    const header = Buffer.alloc(45)
+    if ((await file.read(header, 0, header.length, 0)).bytesRead !== header.length || !validUrfHeader(header, options.duplex)) {
+      throw new Error('macOS did not produce a valid AirPrint raster page for the requested sides.')
+    }
+  } finally { await file.close() }
   return rasterPath
+}
+
+export async function printWithMacosCups(pdfPath: string, rasterPath: string, printer: string, title: string, options: PrintPdfOptions): Promise<void> {
+  const run = promisify(execFile)
+  let duplex: CupsDuplexOption | null = null
+  try {
+    const { stdout } = await run('/usr/bin/lpoptions', ['-p', printer, '-l'], { timeout: 5000 })
+    duplex = cupsDuplexOptionFromCapabilities(stdout)
+  } catch { /* Driverless queues use IPP sides directly. */ }
+  const printable = await prepareMacosPrinterData(pdfPath, rasterPath, printer, options, duplex)
+  const args = buildMacosCupsPrintArguments(options, printer, printable, duplex, title)
+  args.splice(-2, 0, '-o', 'document-format=' + (printable === rasterPath ? 'image/urf' : 'application/pdf'))
+  const env = { ...process.env, LC_ALL: 'C' }
+  const { stdout } = await run('/usr/bin/lp', args, { env, timeout: 600_000 })
+  const job = /^request id is (\S+-\d+)/m.exec(stdout)?.[1]
+  if (!job) return
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await new Promise(wait => setTimeout(wait, 350))
+    const queue = await run('/usr/bin/lpstat', ['-W', 'all', '-l', '-o', printer], { env, timeout: 5000 }).catch(() => null)
+    if (!queue) return
+    let current = false
+    for (const line of queue.stdout.split(/\r?\n/)) {
+      if (/^\S/.test(line)) current = line.split(/\s+/, 1)[0] === job
+      if (!current) continue
+      const reasons = /^\s+Alerts:\s*(.*)$/.exec(line)?.[1].split(/\s+/) ?? []
+      if (hasPrintFailureReason(reasons)) throw new PrintQueueError('CUPS reported a job error for ' + job)
+      if (reasons.includes('job-completed-successfully')) return
+    }
+  }
 }

@@ -50,7 +50,8 @@ import { cleanDocumentName } from '../../shared/window-session'
 import { isInterfaceLanguage, translateMessage, type InterfaceLanguage } from '../../shared/i18n-catalogue'
 import { normalizeCopiedText } from './lib/clipboard-text'
 import type { UpdateCheckResult } from '../../shared/contracts'
-import { createImposedPrintJob, imposePdfForPrintBatches, planPrintDispatchBatches } from './lib/print-layout'
+import { createImposedPrintSides, imposePrintChunks, planPrintPreparation } from './lib/print-layout'
+import { submitPreparedPrint } from './lib/print-job'
 import { fontCssFamily } from './lib/text-fonts'
 import { styledTextRaster } from './lib/styled-text'
 import { watermarkTiles } from './lib/watermarks'
@@ -583,7 +584,8 @@ export default function App() {
   const showError = useCallback((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error)
     const key = /^Error invoking remote method '[^']+': Error: ((?:pdf|ui)\.[a-zA-Z]+)$/.exec(message)?.[1]
-    const translated = translateUiText(key || message)
+    const printError = message.replace(/^Error invoking remote method 'pdf:print(?:-(?:begin|append|submit|cancel))?': Error: /, '')
+    const translated = translateUiText(key || printError)
     setStatus(`操作失败：${translated}`)
     // Native window.alert can leave Chromium's IME detached from the active
     // editor after a rapid failure path. Keep errors inside React so focus can
@@ -1967,33 +1969,39 @@ export default function App() {
     printingRef.current = true; setPrinting(true); setStatus(t('status.preparingPrint', { count: pages.length }))
     try {
       if (model) await alignLegacyInsertions(model)
-      const send = async (data: Uint8Array, settings: PrintPdfOptions) => window.desktop.printPdf({
-        data: window.desktop.platform === 'darwin' ? await rasterizeMacPrintJob(data) : data,
-        name: session.documentName, printerName, options: settings
+      const desktop = window.desktop
+      const settings = { name: session.documentName, printerName, options }
+      const chunks = planPrintPreparation(pages, options)
+      const sides = chunks.reduce((count, chunk) => count + chunk.length, 0)
+      const padMacCopies = options.duplex !== 'simplex' && options.copies > 1 && sides % 2 === 1
+      const send = (pdfs: AsyncIterable<Uint8Array>) => submitPreparedPrint(desktop, settings, chunks.length, pdfs, async (data, index) => {
+        if (desktop.platform !== 'darwin') return data
+        return rasterizeMacPrintJob(data, options.quality, padMacCopies && index === chunks.length - 1, options.grayscale)
       })
-      let printed = true
-      if (session.rangeSource && viewerDocument) {
+      let result
+      if (session.rangeSource) {
         const source = session.rangeSource
-        await runDocumentOperation(session.id, async () => {
-          const batches = planPrintDispatchBatches(pages, options)
-          for (const [index, batch] of batches.entries()) {
-            setStatus(t('status.printBatch', { current: index + 1, total: batches.length }))
+        if (!viewerDocument) throw new Error('ui.thePrintContentCouldNotBeLoadedPleaseTryAgain')
+        const document = viewerDocument
+        async function* prepareRange() {
+          for (const chunk of chunks) {
+            const selectedPages = chunk.flat()
             let data: Uint8Array
-            try { data = await window.desktop.readLargePdfPages(source.id, batch.pages) }
+            try { data = await desktop.readLargePdfPages(source.id, selectedPages) }
             catch (error) {
               if (!(error instanceof Error) || !error.message.endsWith('pdf.largeSliceLimit')) throw error
-              data = await rasterPrintPages(viewerDocument, batch.pages, source)
+              data = await rasterPrintPages(document, selectedPages, source)
             }
-            const job = await createImposedPrintJob(data, batch.pages.map((_, localPage) => localPage), batch.options)
-            if ((await send(job.data, batch.options)).status !== 'printed') { printed = false; break }
+            let pageIndex = 0
+            const localSides = chunk.map(side => side.map(() => pageIndex++))
+            yield (await createImposedPrintSides(data, localSides, options)).data
           }
-        })
-      } else if (model) {
-        for await (const { data: batchData, batch, index, total } of imposePdfForPrintBatches(model.bytes, pages, options)) {
-          setStatus(total > 1 ? t('status.printBatch', { current: index + 1, total }) : t('status.preparingPrint', { count: pages.length }))
-          if ((await send(batchData, batch.options)).status !== 'printed') { printed = false; break }
         }
+        result = await runDocumentOperation(session.id, () => send(prepareRange()))
+      } else {
+        result = await send(imposePrintChunks(model!.bytes, chunks, options))
       }
+      const printed = result.status === 'printed'
       setStatus(printed ? t('status.sentPrint', { count: pages.length }) : ui("ui.printingCanceled"))
     } catch (error) { showError(error) }
     finally { printingRef.current = false; setPrinting(false) }

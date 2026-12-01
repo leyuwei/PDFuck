@@ -1,3 +1,4 @@
+import { printGrayLevel } from '../../../shared/print-gray'
 import { AnnotationMode, getDocument, PDFJS_WASM_URL, PDFJS_CMAP_URL, PDFJS_STANDARD_FONTS_URL, type PDFDocumentProxy } from './pdfjs'
 import type { ExportPage, PdfRangeSource, RasterExportFormat } from '../../../shared/contracts'
 import { rasterExportDimensions } from './export-dpi'
@@ -13,7 +14,7 @@ function canvasBytes(canvas: HTMLCanvasElement, type: string, quality?: number):
   }, type, quality))
 }
 
-export async function renderExportPage(document: PDFDocumentProxy, pageNumber: number, format: RasterExportFormat, dpi: number, source?: PdfRangeSource): Promise<ExportPage> {
+export async function renderExportPage(document: PDFDocumentProxy, pageNumber: number, format: RasterExportFormat, dpi: number, source?: PdfRangeSource, grayscale = false): Promise<ExportPage> {
   const page = await document.getPage(pageNumber)
   const base = page.getViewport({ scale: 1 })
   const dimensions = rasterExportDimensions(base.width, base.height, dpi)
@@ -33,6 +34,14 @@ export async function renderExportPage(document: PDFDocumentProxy, pageNumber: n
         await paintNativePdfPage(source, pageNumber - 1, canvas)
       }
     }
+    if (grayscale) {
+      const image = context.getImageData(0, 0, canvas.width, canvas.height)
+      for (let offset = 0; offset < image.data.length; offset += 4) {
+        const gray = printGrayLevel(image.data[offset], image.data[offset + 1], image.data[offset + 2])
+        image.data[offset] = image.data[offset + 1] = image.data[offset + 2] = gray
+      }
+      context.putImageData(image, 0, 0)
+    }
     return { data: await canvasBytes(canvas, format === 'png' ? 'image/png' : 'image/jpeg', 0.95), pageNumber }
   } finally { canvas.width = canvas.height = 0; page.cleanup() }
 }
@@ -50,7 +59,7 @@ export async function rasterPrintPages(document: PDFDocumentProxy, indices: numb
   return output.save()
 }
 
-export async function exportPdfPages(data: Uint8Array, format: RasterExportFormat, dpi: number, onProgress?: (completed: number, total: number, pageNumber: number) => void, pageIndices?: number[], password?: string): Promise<ExportPage[]> {
+export async function exportPdfPages(data: Uint8Array, format: RasterExportFormat, dpi: number, onProgress?: (completed: number, total: number, pageNumber: number) => void, pageIndices?: number[], password?: string, grayscale = false): Promise<ExportPage[]> {
   if (!Number.isFinite(dpi) || dpi <= 0) throw new Error(t('export.dpiInvalid'))
   const task = getDocument({ data: data.slice(), wasmUrl: PDFJS_WASM_URL, cMapUrl: PDFJS_CMAP_URL, cMapPacked: true, standardFontDataUrl: PDFJS_STANDARD_FONTS_URL, useWasm: false, ...(password === undefined ? {} : { password }) })
   const document: PDFDocumentProxy = await task.promise
@@ -62,7 +71,7 @@ export async function exportPdfPages(data: Uint8Array, format: RasterExportForma
     for (let index = 0; index < selected.length; index += 1) {
       const pageNumber = selected[index] + 1
       onProgress?.(index + 1, selected.length, pageNumber)
-      outputs.push(await renderExportPage(document, pageNumber, format, dpi))
+      outputs.push(await renderExportPage(document, pageNumber, format, dpi, undefined, grayscale))
     }
   } finally { await task.destroy() }
   return outputs

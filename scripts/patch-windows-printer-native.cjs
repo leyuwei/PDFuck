@@ -20,13 +20,29 @@ collect(path.join(root, 'lib'))
 let changed = 0
 for (const file of files) {
   const source = fs.readFileSync(file, 'utf8')
-  const patched = source.replace(/((?:from\s+|import\s*\()(['"]))(\.{1,2}\/[^'"]+)(\2\)?)/g, (match, prefix, quote, specifier, suffix) => {
+  let patched = source.replace(/((?:from\s+|import\s*\()(['"]))(\.{1,2}\/[^'"]+)(\2\)?)/g, (match, prefix, quote, specifier, suffix) => {
     if (/\.(?:js|json|node)$/i.test(specifier)) return match
     const resolved = path.resolve(path.dirname(file), specifier)
     if (fs.existsSync(`${resolved}.js`)) return `${prefix}${specifier}.js${suffix}`
     if (fs.existsSync(path.join(resolved, 'index.js'))) return `${prefix}${specifier}/index.js${suffix}`
     return match
   })
+  if (path.basename(file) === 'windows-printer.adapter.js') {
+    // With positive source and destination sizes, a negative scan-line count signals GDI_ERROR.
+    patched = patched.replace('if (result === 0) {', 'if (result <= 0) {')
+      .replace('renderDpi, printerDpiX, printerDpiY) {', 'renderDpi, printerDpiX, printerDpiY, grayscale = false) {')
+      .replace('backgroundColor: 0xFFFFFFFF\n', 'backgroundColor: 0xFFFFFFFF,\n            grayscale\n')
+    if (!patched.includes('printerDpiY, grayscale = false)') || !patched.includes('            grayscale\n')) {
+      throw new Error('Could not enable grayscale in the Windows printer adapter')
+    }
+  }
+  if (path.basename(file) === 'pdf-render.service.js') {
+    patched = patched.replace('this.pdfium.FPDF_PRINTING | this.pdfium.FPDF_ANNOT // flags',
+      'this.pdfium.FPDF_PRINTING | this.pdfium.FPDF_ANNOT | (options.grayscale ? this.pdfium.FPDF_GRAYSCALE : 0) // flags')
+    if (!patched.includes('options.grayscale ? this.pdfium.FPDF_GRAYSCALE')) {
+      throw new Error('Could not enable grayscale in the PDFium renderer')
+    }
+  }
   if (patched !== source) {
     fs.writeFileSync(file, patched)
     changed += 1

@@ -129,12 +129,15 @@ export type SavePdfResult =
   | { status: 'canceled' }
   | { status: 'save-as-required'; target: string }
 
-export interface PrintPdfRequest {
-  data: Uint8Array
+export interface PrintJobSettings {
   name: string
   /** Exact operating-system printer name returned by listPrinters(). */
   printerName: string
   options: PrintPdfOptions
+}
+
+export interface PrintPdfRequest extends PrintJobSettings {
+  data: Uint8Array
 }
 
 /** Safe renderer-facing subset of Electron's platform-dependent printer data. */
@@ -154,6 +157,8 @@ export interface PrintPdfOptions {
   /** Auto resolves the orientation independently for every imposed sheet. */
   orientation: 'auto' | 'portrait' | 'landscape'
   duplex: 'simplex' | 'longEdge' | 'shortEdge'
+  grayscale?: boolean
+  reverseOrder?: boolean
   copies: number
   /** PDF rasterization resolution sent to the printer backend. */
   quality: 150 | 300 | 600
@@ -316,6 +321,10 @@ export interface DesktopApi {
   listPrinters(): Promise<PrinterDescriptor[]>
   openPrinterSettings(printerName: string): Promise<void>
   printPdf(request: PrintPdfRequest): Promise<PrintPdfResult>
+  beginPrintJob(settings: PrintJobSettings): Promise<string>
+  appendPrintChunk(id: string, data: Uint8Array): Promise<void>
+  submitPrintJob(id: string): Promise<PrintPdfResult>
+  cancelPrintJob(id: string): Promise<void>
   exportLabReport(request: LabReportRequest): Promise<string | null>
   exportPages(request: ExportRequest): Promise<string[] | null>
   copyText(text: string): Promise<void>

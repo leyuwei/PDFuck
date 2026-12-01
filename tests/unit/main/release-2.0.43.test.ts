@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { PrintPdfOptions } from '../../../src/shared/contracts'
 import { PdfDocumentModel } from '../../../src/renderer/src/lib/pdf-document'
 import { isTemporaryDocumentPath } from '../../../src/renderer/src/lib/document-insights'
-import { planPrintDispatchBatches } from '../../../src/renderer/src/lib/print-layout'
+import { planPrintPreparation } from '../../../src/renderer/src/lib/print-layout'
 import { boundedNativePrintQuality } from '../../../src/main/windows-printing'
 
 const printOptions: PrintPdfOptions = { pageSize: 'A4', orientation: 'auto', duplex: 'simplex', copies: 2, quality: 600, multiPage: false, rows: 2, columns: 2, scale: 100, frame: false }
@@ -18,11 +18,9 @@ describe('2.0.43 regressions', () => {
 
   it('bounds print memory while preserving complete-copy page order', () => {
     const pages = Array.from({ length: 10 }, (_, index) => index)
-    const batches = planPrintDispatchBatches(pages, printOptions)
-    expect(batches).toHaveLength(6)
-    expect(batches.every((batch) => batch.pages.length <= 4 && batch.options.copies === 1)).toBe(true)
-    expect(batches.filter((batch) => batch.copy === 1).flatMap((batch) => batch.pages)).toEqual(pages)
-    expect(batches.filter((batch) => batch.copy === 2).flatMap((batch) => batch.pages)).toEqual(pages)
+    const chunks = planPrintPreparation(pages, printOptions)
+    expect(chunks.map(chunk => chunk.length)).toEqual([4, 4, 2])
+    expect(chunks.flat(2)).toEqual(pages)
     expect(boundedNativePrintQuality({ pageSize: 'A4', quality: 300 })).toBe(300)
     expect(boundedNativePrintQuality({ pageSize: 'A3', quality: 600 })).toBeLessThan(600)
   })
