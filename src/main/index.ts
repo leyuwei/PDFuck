@@ -10,7 +10,7 @@ import { clearQueuedRuntimeCaches, diskCacheEntries, queueRuntimeCacheRemoval, r
 import type { CacheEntry, CacheRemoval } from '../shared/cache'
 import type { ResourceAction } from '../shared/resources'
 import { LocalGrammarEngine } from './grammar'
-import { printWithMacosCups } from './macos-printing'
+import { PrintCopyPreparationError, printMacosDocument } from './macos-printing'
 import { PrintJobFiles } from './print-job-files'
 import { PrintQueueError } from './print-queue-status'
 import { createLabReport } from './lab-report'
@@ -647,17 +647,19 @@ async function dispatchPrintJob({ folder, files, settings }: { folder: string; f
         throw new Error(detail ? message + '\n' + detail : message)
       }
     }
-    const printable = files.length === 1 ? files[0] : join(folder, 'document.pdf')
-    if (files.length > 1) await combinePrintChunks(qpdfCommand(), files, printable)
     if (process.platform === 'darwin') {
       try {
-        await printWithMacosCups(printable, join(folder, 'document.urf'), printer.name, settings.name, settings.options)
+        await printMacosDocument(qpdfCommand(), folder, files, printer.name, settings.name, settings.options)
         return { status: 'printed' }
       } catch (error) {
         console.error('CUPS print dispatch failed.', error)
-        throw new Error(nativeText(language, error instanceof PrintQueueError ? "ui.printQueueReportedAnError" : "ui.thePrinterCouldNotReceiveTheJobCheckItsConnection"))
+        const message = error instanceof PrintCopyPreparationError ? "ui.couldNotPreparePrintCopies"
+          : error instanceof PrintQueueError ? "ui.printQueueReportedAnError" : "ui.thePrinterCouldNotReceiveTheJobCheckItsConnection"
+        throw new Error(nativeText(language, message))
       }
     }
+    const printable = files.length === 1 ? files[0] : join(folder, 'document.pdf')
+    if (files.length > 1) await combinePrintChunks(qpdfCommand(), files, printable)
     const window = new BrowserWindow({
       width: 900, height: 720, show: false, skipTaskbar: true, parent, autoHideMenuBar: true, paintWhenInitiallyHidden: true,
       title: settings.name,

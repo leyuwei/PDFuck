@@ -5,7 +5,7 @@ import { rasterizeMacPrintJob } from '../../../../../src/renderer/src/lib/macos-
 
 vi.mock('../../../../../src/renderer/src/lib/export', () => ({ exportPdfPages: vi.fn() }))
 
-it('loads the prepared PDF once and appends one blank back to an odd duplex copy', async () => {
+it('rasterizes the staged sides once and leaves duplex copy boundaries to the spooler', async () => {
   const source = await PDFDocument.create()
   source.addPage([595, 842])
   source.addPage([842, 595])
@@ -14,7 +14,6 @@ it('loads the prepared PDF once and appends one blank back to an odd duplex copy
   vi.mocked(exportPdfPages).mockResolvedValue([1, 2, 3].map(pageNumber => ({ data: pixels, pageNumber })))
   const pdf = await PDFDocument.load(await rasterizeMacPrintJob(await source.save(), 600, true))
   expect(vi.mocked(exportPdfPages)).toHaveBeenCalledTimes(1)
-  expect(pdf.getPages().map(page => page.getSize())).toEqual([
-    ...source.getPages().map(page => page.getSize()), source.getPage(2).getSize()
-  ])
+  expect(exportPdfPages).toHaveBeenCalledWith(expect.any(Uint8Array), 'png', 300, undefined, undefined, undefined, true)
+  expect(pdf.getPages().map(page => page.getSize())).toEqual(source.getPages().map(page => page.getSize()))
 })

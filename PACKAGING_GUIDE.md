@@ -1,5 +1,7 @@
 # PDFuck macOS / Windows 打包指引
 
+**2.2.7 双面多份打印修订（Windows x64）**。macOS 送印前在同一作业文件中排齐各份，双面奇数面作业在副本之间补空白背面。打印窗口显示多份的总用纸量。沿用 2.2.7 版本号。见 [多份打印验收](tests/docs/VALIDATION-2.2.7-print-copies.md)。
+
 **2.2.7 打印批注痕迹修订（Windows x64）**。纸张设置新增批注痕迹开关，沿用 2.2.7 版本号并重新生成安装版与便携版。见 [打印批注痕迹验收](tests/docs/VALIDATION-2.2.7-print-annotations.md)。
 
 **2.2.7 打印纸张设置修订（Windows x64）**。新增灰度和倒序打印，保留版本号并重新生成安装版和便携版。验收范围见 [灰度与倒序打印验收](tests/docs/VALIDATION-2.2.7-paper-options.md)。

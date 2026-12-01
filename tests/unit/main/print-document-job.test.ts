@@ -1,19 +1,20 @@
 import { PDFDocument } from 'pdf-lib'
 import { EventEmitter } from 'node:events'
 import { writeSync } from 'node:fs'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bundledQpdf, combinePrintChunks } from '../../../src/main/large-pdf-operations'
 import { urfDocumentHeader, urfPage } from '../../../src/main/urf-print'
-import { printWithMacosCups } from '../../../src/main/macos-printing'
+import { PrintCopyPreparationError, printMacosDocument, printWithMacosCups } from '../../../src/main/macos-printing'
 import { PrintJobFiles } from '../../../src/main/print-job-files'
 import { buildNativePrintJobOptions } from '../../../src/main/windows-printing'
 import { configureDeviceMode, spoolWindowsDocuments, validateDeviceMode } from '../../../src/main/windows-print-spool'
 import { submitPreparedPrint } from '../../../src/renderer/src/lib/print-job'
 import { imposePrintChunks, planPrintPreparation } from '../../../src/renderer/src/lib/print-layout'
 import type { PrintJobSettings, PrintPdfOptions, PrintPdfResult } from '../../../src/shared/contracts'
+import { INTERFACE_LANGUAGES, translateMessage } from '../../../src/shared/i18n-catalogue'
 
 const commands = vi.hoisted(() => ({ run: vi.fn(), filter: vi.fn(), ppd: '' }))
 vi.mock('node:child_process', async importOriginal => {
@@ -39,6 +40,134 @@ const options: PrintPdfOptions = { pageSize: 'A4', orientation: 'auto', duplex: 
   quality: 300, multiPage: false, rows: 2, columns: 2, scale: 100, frame: false }
 const settings: PrintJobSettings = { name: 'Duplex sample.pdf', printerName: 'Office & Lab', options }
 const sent: PrintPdfResult = { status: 'printed' }
+
+describe('software-collated duplex copies', () => {
+  const descending = [615, 614, 613, 612, 611]
+  let folder: string
+  let qpdf: string
+
+  beforeEach(async () => {
+    folder = await mkdtemp(join(tmpdir(), 'PDFuck collated copies '))
+    qpdf = bundledQpdf(folder, process.cwd())
+    commands.run.mockReset().mockImplementation(async (file: string) => ({
+      stdout: file === '/usr/bin/lpoptions' ? 'Duplex/Binding: None DuplexNoTumble DuplexTumble' : ''
+    }))
+    commands.filter.mockReset()
+  })
+
+  afterEach(async () => {
+    commands.ppd = ''
+    await rm(folder, { recursive: true, force: true, maxRetries: 3 })
+  })
+
+  async function stage(chunks: number[][]) {
+    return Promise.all(chunks.map(async (widths, chunk) => {
+      const file = join(folder, `chunk ${chunk}.pdf`)
+      const doc = await PDFDocument.create()
+      for (const width of widths) doc.addPage([width, 800]).drawText(String(width))
+      await writeFile(file, await doc.save())
+      return file
+    }))
+  }
+
+  function queueArguments(): string[] {
+    const queue = commands.run.mock.calls.filter(([file]) => file === '/usr/bin/lp')
+    expect(queue).toHaveLength(1)
+    const args: string[] = queue[0][1]
+    expect(args[args.indexOf('-n') + 1]).toBe('1')
+    return args
+  }
+
+  it.each([
+    { duplex: 'longEdge', copies: 3, widths: descending, split: true, landscape: false, sides: 'two-sided-long-edge', blank: 595.28 },
+    { duplex: 'shortEdge', copies: 2, widths: descending, split: false, landscape: true, sides: 'two-sided-short-edge', blank: 841.89 },
+    { duplex: 'longEdge', copies: 2, widths: descending.slice(0, 4), split: true, landscape: false, sides: 'two-sided-long-edge' },
+    { duplex: 'simplex', copies: 2, widths: descending, split: true, landscape: false, sides: 'one-sided' },
+    { duplex: 'longEdge', copies: 1, widths: descending, split: true, landscape: false, sides: 'two-sided-long-edge' },
+    { duplex: 'shortEdge', copies: 99, widths: [611], split: false, landscape: false, sides: 'two-sided-short-edge', blank: 595.28 }
+  ] as const)('submits a single macOS PDF for $copies copies with $duplex', async (sample) => {
+    const widths = [...sample.widths]
+    const files = await stage(sample.split ? [widths.slice(0, 2), widths.slice(2)] : [widths])
+    await printMacosDocument(qpdf, folder, files, settings.printerName, settings.name,
+      { ...options, duplex: sample.duplex, copies: sample.copies, orientation: sample.landscape ? 'landscape' : 'auto' })
+    const args = queueArguments()
+    expect(args).toEqual(expect.arrayContaining(['document-format=application/pdf', 'sides=' + sample.sides]))
+    const pdf = await PDFDocument.load(await readFile(args.at(-1)!))
+    const blank = 'blank' in sample ? sample.blank : undefined
+    const sequence = Array.from({ length: sample.copies }, (_, index) =>
+      blank && index + 1 < sample.copies ? [...widths, blank] : widths).flat()
+    expect(pdf.getPages().map(page => page.getWidth())).toEqual(sequence)
+    if (blank) {
+      const back = pdf.getPage(widths.length)
+      expect(back.getHeight()).toBe(sample.landscape ? 595.28 : 841.89)
+      expect(back.node.Contents()).toBeUndefined()
+    }
+    expect(commands.filter).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('checks that the AirPrint raster includes every assembled side (short stream: %s)', async (shortStream) => {
+    commands.ppd = '*cupsFilter2: "image/urf image/urf 10 -"'
+    const widths = descending.slice(0, 3)
+    const files = await stage([widths.slice(0, 2), widths.slice(2)])
+    let filterInput: number[] = []
+    commands.filter.mockImplementation((_command, args: string[], { stdio }) => {
+      const child = new EventEmitter()
+      void readFile(args.at(-1)!).then(data => PDFDocument.load(data)).then(pdf => {
+        filterInput = pdf.getPages().map(page => page.getWidth())
+        const output = shortStream ? filterInput.slice(0, 3) : filterInput
+        const rasterPages = output.map((_, index) => urfPage({ width: 1, height: 1, stride: 4 },
+          { url: '', dpi: 300, color: false, duplexMode: 1, quality: 4 }, 'longEdge', index % 2 === 1))
+        writeSync(stdio[1], Buffer.concat([urfDocumentHeader(rasterPages.length), ...rasterPages]))
+        child.emit('close', 0)
+      }).catch(error => { child.emit('error', error); child.emit('close', 1) })
+      return child
+    })
+    const job = printMacosDocument(qpdf, folder, files, settings.printerName, settings.name, options)
+    if (shortStream) {
+      await expect(job).rejects.toBeInstanceOf(PrintCopyPreparationError)
+      expect(commands.run.mock.calls.map(([file]) => file)).toEqual(['/usr/bin/lpoptions'])
+    } else {
+      await job
+      const args = queueArguments()
+      expect(args).toContain('document-format=image/urf')
+      expect((await readFile(args.at(-1)!)).readUInt32BE(8)).toBe(7)
+    }
+    expect(filterInput).toEqual([...widths, 595.28, ...widths])
+    expect(commands.filter).toHaveBeenCalledExactlyOnceWith('/usr/sbin/cupsfilter',
+      expect.arrayContaining(['-n', '1', 'sides=two-sided-long-edge']), expect.anything())
+  })
+
+  it('sends nothing to CUPS if copy assembly fails', async () => {
+    await expect(printMacosDocument(qpdf, folder, [join(folder, 'missing.pdf')], settings.printerName,
+      settings.name, options)).rejects.toBeInstanceOf(PrintCopyPreparationError)
+    expect(commands.run).not.toHaveBeenCalled()
+    expect(commands.filter).not.toHaveBeenCalled()
+  })
+
+  it.each(['longEdge', 'shortEdge'] as const)('keeps three %s GDI copies collated across uneven chunks', async duplex => {
+    const output: string[] = []
+    await spoolWindowsDocuments(['part-1', 'part-2'], buildNativePrintJobOptions({ ...options, duplex, copies: 3 }), {
+      start: () => output.push('start'),
+      withChunk: async (file, consume) => consume(file === 'part-1' ? 2 : 3, async index => { output.push(file + '/' + index) }),
+      blank: () => output.push('blank'),
+      end: () => output.push('end'),
+      abort: () => output.push('abort')
+    })
+    const copy = ['part-1/0', 'part-1/1', 'part-2/0', 'part-2/1', 'part-2/2']
+    expect(output).toEqual(['start', ...copy, 'blank', ...copy, 'blank', ...copy, 'end'])
+  })
+
+  it('localizes the total sheet count and copy preparation error in ten languages', () => {
+    const layouts = INTERFACE_LANGUAGES.map(language => translateMessage(language, 'print.layoutCopies', { copies: 3, sheets: 9 }))
+    for (const layout of layouts) {
+      expect(layout).toContain('3')
+      expect(layout).toContain('9')
+      expect(layout).not.toMatch(/[{}]/)
+    }
+    expect(new Set(layouts).size).toBe(10)
+    expect(new Set(INTERFACE_LANGUAGES.map(language => translateMessage(language, 'ui.couldNotPreparePrintCopies'))).size).toBe(10)
+  })
+})
 
 describe('one print job per document', () => {
   it('prepares N-up sides once with original copy and duplex options, then submits only once', async () => {

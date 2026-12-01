@@ -742,6 +742,9 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
   const sides = useMemo(() => planPrintSides(pages, options), [pages, options])
   const sideCount = sides.length
   const sheetCount = duplex === 'simplex' ? sideCount : Math.ceil(sideCount / 2)
+  const paperUse = copies > 1
+    ? t('print.layoutCopies', { copies, sheets: sheetCount * copies })
+    : t('print.layout', { pages: pages.length, sheets: sheetCount })
   const previousPreview = ui(duplex === 'simplex' ? 'ui.previousSheet' : 'ui.previousPrintSide')
   const nextPreview = ui(duplex === 'simplex' ? 'ui.nextSheet' : 'ui.nextPrintSide')
   const blankBack = sides[sheetIndex]?.length === 0
@@ -808,7 +811,7 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
       <div className="print-paper-stage"><div className={`print-paper${resolvedOrientation === 'landscape' ? ' landscape' : ''}`} style={{ aspectRatio: `${paperWidth} / ${paperHeight}` }}>{blankBack ? <span className="print-preview-loading">{ui("ui.printBlankBack")}</span> : preview.image ? <img className={`print-job-preview${grayscale ? ' grayscale' : ''}`} src={preview.image} alt={ui("ui.finalPrintJobPreview")} data-pixel-width={preview.pixelWidth} data-pixel-height={preview.pixelHeight} /> : <span className={`print-preview-loading${preview.failed ? ' failed' : ''}`}>{preview.failed ? ui("ui.previewUnavailable") : ui("ui.generatingHighResolutionPreview")}</span>}</div></div>
       <footer><span>{multiPage ? `${rows} × ${columns} ${ui("ui.layout")}` : t('print.onePerSheet')} · {scale}%</span><b>{t('print.summary', { size: pageSize, orientation: resolvedOrientation === 'landscape' ? ui("ui.landscape") : ui("ui.portrait"), duplex: duplex === 'simplex' ? ui("ui.singleSided") : ui("ui.doubleSided") })}</b></footer>
     </section></div>
-    <div className="modal-actions print-dialog-actions"><span className={!valid ? 'invalid' : ''}>{invalid.length ? ui("ui.correctThePageRangeToContinue") : !pages.length ? ui("ui.noPagesSelected") : printersLoading ? ui("ui.findingPrinters") : !selectedPrinter ? ui("ui.selectAnAvailablePrinter") : t('print.layout', { pages: pages.length, sheets: sheetCount })}</span><button onClick={onCancel}>{ui("ui.cancel")}</button><button className="primary" disabled={!valid} onClick={() => onSubmit(pages, options, printerName)}>{ui("ui.sendToPrinter")}</button></div>
+    <div className="modal-actions print-dialog-actions"><span className={!valid ? 'invalid' : ''}>{invalid.length ? ui("ui.correctThePageRangeToContinue") : !pages.length ? ui("ui.noPagesSelected") : printersLoading ? ui("ui.findingPrinters") : !selectedPrinter ? ui("ui.selectAnAvailablePrinter") : paperUse}</span><button onClick={onCancel}>{ui("ui.cancel")}</button><button className="primary" disabled={!valid} onClick={() => onSubmit(pages, options, printerName)}>{ui("ui.sendToPrinter")}</button></div>
   </div></div>
 }
 

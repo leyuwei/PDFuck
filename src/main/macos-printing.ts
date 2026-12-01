@@ -1,8 +1,10 @@
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { open, readFile } from 'node:fs/promises'
+import { open, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { PDFDocument, PageSizes } from 'pdf-lib'
 import type { PrintPdfOptions } from '../shared/contracts'
+import { combinePrintChunks, largePdfPageCount } from './large-pdf-operations'
 import { validUrfHeader } from './urf-print'
 import { hasPrintFailureReason, PrintQueueError } from './print-queue-status'
 import { buildMacosCupsPrintArguments, cupsDuplexOptionFromCapabilities, type CupsDuplexOption } from './print-settings'
@@ -11,8 +13,42 @@ export function cupsSupportsUrf(ppd: string): boolean {
   return /^\*cupsFilter2?:\s*"image\/urf\s/im.test(ppd)
 }
 
+export class PrintCopyPreparationError extends Error {}
+
+export async function printMacosDocument(qpdf: string, folder: string, files: string[], printer: string, title: string, options: PrintPdfOptions): Promise<void> {
+  const oneCopy = files.length === 1 ? files[0] : join(folder, 'document.pdf')
+  if (files.length > 1) await combinePrintChunks(qpdf, files, oneCopy)
+  let printable = oneCopy
+  let expectedSides: number | undefined
+  if (options.copies > 1) {
+    try {
+      const sides = await largePdfPageCount(qpdf, oneCopy)
+      let blankBack: string | undefined
+      if (options.duplex !== 'simplex' && sides % 2 === 1) {
+        const [width, height] = PageSizes[options.pageSize]
+        const blank = await PDFDocument.create()
+        blank.addPage(options.orientation === 'landscape' ? [height, width] : [width, height])
+        blankBack = join(folder, 'copy-back.pdf')
+        await writeFile(blankBack, await blank.save(), { mode: 0o600 })
+      }
+      const copies: string[] = []
+      for (let copy = 0; copy < options.copies; copy++) {
+        copies.push(oneCopy)
+        if (blankBack && copy + 1 < options.copies) copies.push(blankBack)
+      }
+      printable = join(folder, 'copies.pdf')
+      await combinePrintChunks(qpdf, copies, printable)
+      expectedSides = sides * options.copies + (blankBack ? options.copies - 1 : 0)
+    } catch (error) {
+      throw new PrintCopyPreparationError('Could not assemble the requested copies.', { cause: error })
+    }
+  }
+  // Some CUPS raster backends submit the payload once regardless of the job's copies option.
+  await printWithMacosCups(printable, join(folder, 'document.urf'), printer, title, { ...options, copies: 1 }, expectedSides)
+}
+
 /** AirPrint's zero-cost PDF pass-through reaches firmware; URF is rasterized by macOS instead. */
-export async function prepareMacosPrinterData(pdfPath: string, rasterPath: string, printer: string, options: PrintPdfOptions, duplex: CupsDuplexOption | null): Promise<string> {
+export async function prepareMacosPrinterData(pdfPath: string, rasterPath: string, printer: string, options: PrintPdfOptions, duplex: CupsDuplexOption | null, expectedSides?: number): Promise<string> {
   const ppdPath=join('/etc/cups/ppd',basename(printer)+'.ppd')
   const ppd=await readFile(ppdPath,'utf8').catch(()=> '')
   if(!cupsSupportsUrf(ppd))return pdfPath
@@ -36,18 +72,22 @@ export async function prepareMacosPrinterData(pdfPath: string, rasterPath: strin
     if ((await file.read(header, 0, header.length, 0)).bytesRead !== header.length || !validUrfHeader(header, options.duplex)) {
       throw new Error('macOS did not produce a valid AirPrint raster page for the requested sides.')
     }
+    const sides = header.readUInt32BE(8)
+    if (expectedSides && sides !== 0 && sides !== 0xffffffff && sides < expectedSides) {
+      throw new PrintCopyPreparationError('AirPrint raster page count is smaller than the assembled job.')
+    }
   } finally { await file.close() }
   return rasterPath
 }
 
-export async function printWithMacosCups(pdfPath: string, rasterPath: string, printer: string, title: string, options: PrintPdfOptions): Promise<void> {
+export async function printWithMacosCups(pdfPath: string, rasterPath: string, printer: string, title: string, options: PrintPdfOptions, expectedSides?: number): Promise<void> {
   const run = promisify(execFile)
   let duplex: CupsDuplexOption | null = null
   try {
     const { stdout } = await run('/usr/bin/lpoptions', ['-p', printer, '-l'], { timeout: 5000 })
     duplex = cupsDuplexOptionFromCapabilities(stdout)
   } catch { /* Driverless queues use IPP sides directly. */ }
-  const printable = await prepareMacosPrinterData(pdfPath, rasterPath, printer, options, duplex)
+  const printable = await prepareMacosPrinterData(pdfPath, rasterPath, printer, options, duplex, expectedSides)
   const args = buildMacosCupsPrintArguments(options, printer, printable, duplex, title)
   args.splice(-2, 0, '-o', 'document-format=' + (printable === rasterPath ? 'image/urf' : 'application/pdf'))
   const env = { ...process.env, LC_ALL: 'C' }

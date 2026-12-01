@@ -4,13 +4,14 @@ const { createServer } = require('node:http')
 const { mkdtemp, rm, writeFile } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
-const { PDFDocument } = require('pdf-lib')
+const { PDFDocument, rgb } = require('pdf-lib')
 const { isIP } = require('node:net')
 const { execFileSync } = require('node:child_process')
 
 const uuid = '16a65700-007c-1000-bb49-74da783f00b0'
 const physical = process.argv.includes('--one-physical-test')
-const requested = { duplex: 'longEdge', pageSize: 'A4', orientation: 'auto', copies: 1, quality: 300,
+const duplexCopies = process.argv.includes('--duplex-copies')
+const requested = { duplex: 'longEdge', pageSize: 'A4', orientation: 'auto', copies: duplexCopies ? 3 : 1, quality: 300,
   multiPage: false, rows: 1, columns: 1, scale: 100, frame: false }
 const selected = process.env.PDFUCK_IPP_PROBE_PRINTER
 const appPath = process.env.PDFUCK_PRINT_TEST_ASAR ? resolve(process.env.PDFUCK_PRINT_TEST_ASAR) : resolve(__dirname, '../..')
@@ -27,6 +28,35 @@ function jobIdAttribute(id) {
   const encoded = attr(0x21, 'job-id', 0)
   encoded.writeUInt32BE(id, encoded.length - 4)
   return encoded
+}
+
+function rasterSideTones(raster) {
+  const tones = []
+  let offset = 12
+  while (offset < raster.length) {
+    assert.equal(raster[offset], 8)
+    assert.equal(raster[offset + 2], 3)
+    const width = raster.readUInt32BE(offset + 12)
+    const height = raster.readUInt32BE(offset + 16)
+    assert.deepEqual([width, height], [2480, 3508])
+    offset += 32
+    tones.push(raster[offset + 2])
+    let rows = 0
+    while (rows < height) {
+      rows += raster[offset++] + 1
+      let pixels = 0
+      while (pixels < width) {
+        assert.ok(offset < raster.length)
+        const control = raster[offset++]
+        pixels += control < 128 ? control + 1 : 257 - control
+        offset += control < 128 ? 1 : 257 - control
+      }
+      assert.equal(pixels, width)
+    }
+    assert.equal(rows, height)
+  }
+  assert.equal(offset, raster.length)
+  return tones
 }
 
 async function deviceJob(url, jobId) {
@@ -61,6 +91,7 @@ async function deviceJob(url, jobId) {
 
 async function check() {
   assert.equal(process.platform, 'win32')
+  assert.ok(!physical || !duplexCopies, 'The multi-copy test always uses loopback')
   assert.ok(!physical || selected, 'Specify the onboard Windows IPP printer name explicitly')
   const folder = await mkdtemp(join(tmpdir(), 'PDFuck-duplex-probe-'))
   const requests = []
@@ -101,12 +132,27 @@ async function check() {
     } else {
       await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
     }
-    const pdf = await PDFDocument.create()
-    for (const face of ['FRONT / 1', 'BACK / 2']) {
-      pdf.addPage([595.28, 841.89]).drawText('PDFuck duplex verification - ' + face, { x: 72, y: 740, size: 18 })
+    const files = []
+    if (duplexCopies) {
+      for (const tones of [[50, 100], [150]]) {
+        const pdf = await PDFDocument.create()
+        for (const tone of tones) {
+          const gray = tone / 255
+          pdf.addPage([595.28, 841.89]).drawRectangle({ x: 0, y: 0, width: 596, height: 842, color: rgb(gray, gray, gray) })
+        }
+        const file = join(folder, `synthetic-part-${files.length}.pdf`)
+        await writeFile(file, await pdf.save())
+        files.push(file)
+      }
+    } else {
+      const pdf = await PDFDocument.create()
+      for (const face of ['FRONT / 1', 'BACK / 2']) {
+        pdf.addPage([595.28, 841.89]).drawText('PDFuck duplex verification - ' + face, { x: 72, y: 740, size: 18 })
+      }
+      const file = join(folder, 'synthetic-duplex.pdf')
+      await writeFile(file, await pdf.save())
+      files.push(file)
     }
-    const file = join(folder, 'synthetic-duplex.pdf')
-    await writeFile(file, await pdf.save())
     const entry = join(folder, 'probe.cjs')
     await writeFile(entry, `
       const fs = require('node:fs'), Module = require('node:module')
@@ -133,9 +179,9 @@ async function check() {
       worker.once('message', data => { clearTimeout(timeout); resolvePrint(data) })
       worker.once('exit', code => { clearTimeout(timeout); reject(new Error(`Print worker exited with ${code}`)) })
       worker.postMessage({ appPath, printer: physical ? selected : 'Microsoft Print to PDF',
-        name: 'PDFuck 双面验证.pdf', files: [file],
+        name: 'PDFuck 双面验证.pdf', files,
         dll: join(unpacked, 'node_modules/windows-pdf-printer-native/bin/pdfium.dll'), requested,
-        options: { copies: 1, collate: false, paperSize: 9, duplex: 2, orientation: 1, quality: 300 } })
+        options: { copies: requested.copies, collate: duplexCopies, paperSize: 9, duplex: 2, orientation: 1, quality: 300 } })
     })
     console.log(JSON.stringify({ physical, result, requests: requests.map(item => item.op) }))
     assert.equal(result.success, true, result.error)
@@ -147,8 +193,17 @@ async function check() {
       assert.ok(body.includes(Buffer.from('image/urf')))
       assert.ok(body.includes(Buffer.from('two-sided-long-edge')))
       const raster = body.subarray(body.indexOf('UNIRAST\0'))
-      assert.equal(raster.readUInt32BE(8), 2)
+      assert.equal(raster.readUInt32BE(8), duplexCopies ? 11 : 2)
       assert.deepEqual([raster.readUInt32BE(24), raster.readUInt32BE(28)], [2480, 3508])
+      if (duplexCopies) {
+        assert.ok(body.includes(attr(0x21, 'copies', 1)))
+        const tones = rasterSideTones(raster)
+        assert.equal(tones.length, 11)
+        const copy = tones.slice(0, 3)
+        assert.ok(copy.every((tone, index) => Math.abs(tone - (index + 1) * 50) <= 1))
+        assert.deepEqual(tones, [...copy, 255, ...copy, 255, ...copy])
+        console.log(JSON.stringify({ copies: requested.copies, jobs: 1, rasterSideTones: tones }))
+      }
     } else {
       let last
       for (let attempt = 0; attempt < 15; attempt++) {

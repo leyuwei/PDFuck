@@ -1972,11 +1972,9 @@ export default function App() {
       const desktop = window.desktop
       const settings = { name: session.documentName, printerName, options }
       const chunks = planPrintPreparation(pages, options)
-      const sides = chunks.reduce((count, chunk) => count + chunk.length, 0)
-      const padMacCopies = options.duplex !== 'simplex' && options.copies > 1 && sides % 2 === 1
-      const send = (pdfs: AsyncIterable<Uint8Array>) => submitPreparedPrint(desktop, settings, chunks.length, pdfs, async (data, index) => {
+      const send = (pdfs: AsyncIterable<Uint8Array>) => submitPreparedPrint(desktop, settings, chunks.length, pdfs, async (data) => {
         if (desktop.platform !== 'darwin') return data
-        return rasterizeMacPrintJob(data, options.quality, padMacCopies && index === chunks.length - 1, options.grayscale)
+        return rasterizeMacPrintJob(data, options.quality, options.grayscale)
       })
       let result
       if (session.rangeSource) {
