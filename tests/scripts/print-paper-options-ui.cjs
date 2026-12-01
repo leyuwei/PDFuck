@@ -92,7 +92,7 @@ async function check() {
     }
     const layout = async () => dialog.locator('.print-paper-options').evaluate(options => {
       const bounds = options.closest('.print-controls').getBoundingClientRect()
-      return [...options.querySelectorAll('label')].map(label => {
+      return [...options.querySelectorAll('label:has(.print-grayscale), label:has(.print-reverse-order)')].map(label => {
         const box = label.getBoundingClientRect()
         const range = document.createRange()
         range.selectNodeContents(label.querySelector('span'))

@@ -1990,7 +1990,7 @@ export default function App() {
             try { data = await desktop.readLargePdfPages(source.id, selectedPages) }
             catch (error) {
               if (!(error instanceof Error) || !error.message.endsWith('pdf.largeSliceLimit')) throw error
-              data = await rasterPrintPages(document, selectedPages, source)
+              data = await rasterPrintPages(document, selectedPages, source, options.printAnnotations === true)
             }
             let pageIndex = 0
             const localSides = chunk.map(side => side.map(() => pageIndex++))

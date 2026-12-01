@@ -159,6 +159,7 @@ export interface PrintPdfOptions {
   duplex: 'simplex' | 'longEdge' | 'shortEdge'
   grayscale?: boolean
   reverseOrder?: boolean
+  printAnnotations?: boolean
   copies: number
   /** PDF rasterization resolution sent to the printer backend. */
   quality: 150 | 300 | 600

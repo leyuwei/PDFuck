@@ -22,6 +22,7 @@ import { allPageIndices, compactPageSelection, parsePageSelection } from '../lib
 import { DEFAULT_ANNOTATION_COLOR } from '../lib/annotation-style'
 import { AnnotationColorPicker, AnnotationReplyPicker } from './AnnotationControls'
 import { AnnotationMode, getDocument, PDFJS_CANVAS_MAX_AREA_IN_BYTES, type PDFDocumentProxy, type PDFPageProxy } from '../lib/pdfjs'
+import { renderPrintPage } from '../lib/print-page-render'
 import { createImposedPrintJob, DEFAULT_PRINT_PDF_OPTIONS, printCellsForSheet, printPaperSize, planPrintSides, printSheetOrientation, type ResolvedPrintOrientation } from '../lib/print-layout'
 import { t, translateUiText, ui, useInterfaceLanguage } from '../lib/i18n'
 import { DEFAULT_PAGE_NUMBER_SETTINGS, formatPageNumber, validatePageNumberTemplate } from '../lib/page-numbers'
@@ -618,7 +619,7 @@ function printPreviewCanvas(width: number, height: number) {
 function useImposedPrintPreview(data: Uint8Array | undefined, pageIndices: number[], options: PrintPdfOptions, sourceDocument?: PDFDocumentProxy, rangeSource?: PdfRangeSource): ImposedPrintPreview {
   const [preview, setPreview] = useState<ImposedPrintPreview>({ loading: pageIndices.length > 0, failed: false, pixelWidth: 0, pixelHeight: 0 })
   const pageKey = pageIndices.join(',')
-  const optionsKey = [options.pageSize, options.orientation, options.multiPage, options.rows, options.columns, options.scale, options.frame].join('|')
+  const optionsKey = [options.pageSize, options.orientation, options.multiPage, options.rows, options.columns, options.scale, options.frame, options.printAnnotations].join('|')
   useEffect(() => {
     let active = true
     let task: ReturnType<typeof getDocument> | undefined
@@ -635,8 +636,10 @@ function useImposedPrintPreview(data: Uint8Array | undefined, pageIndices: numbe
       }
     }
     const renderImposed = async () => {
-      if (!data) throw new Error('pdf.largeOperationFailed')
-      const job = await createImposedPrintJob(data, pageIndices, options)
+      const bytes = rangeSource ? await window.desktop.readLargePdfPages(rangeSource.id, pageIndices) : data
+      if (!bytes) throw new Error('pdf.largeOperationFailed')
+      const indices = rangeSource ? pageIndices.map((_, index) => index) : pageIndices
+      const job = await createImposedPrintJob(bytes, indices, options)
       const orientation = job.orientations[0] || 'portrait'
       return withDocument(job.data, async (document) => {
         const page = await document.getPage(1)
@@ -666,12 +669,8 @@ function useImposedPrintPreview(data: Uint8Array | undefined, pageIndices: numbe
         const page = pages[cell.pageIndex]
         const viewport = page.getViewport({ scale: cell.width * scale / sizes[cell.pageIndex].width })
         const raster = printPreviewCanvas(viewport.width, viewport.height)
-        const native = () => paintNativePdfPage(rangeSource!, page.pageNumber - 1, raster.canvas)
-        if (rangeSource && nativePagePreferred(rangeSource, document.numPages)) await native()
-        else {
-          try { await page.render({ canvas: raster.canvas, canvasContext: raster.context, viewport, intent: 'print', annotationMode: AnnotationMode.ENABLE }).promise }
-          catch (error) { if (!rangeSource || window.desktop.platform !== 'win32') throw error; await native() }
-        }
+        await renderPrintPage(page, raster.canvas, viewport, options.printAnnotations === true,
+          rangeSource ? { source: rangeSource, pageCount: document.numPages } : undefined)
         const x = cell.x * scale, y = (height - cell.y - cell.height) * scale
         context.drawImage(raster.canvas, x, y, cell.width * scale, cell.height * scale)
         if (options.frame) {
@@ -688,7 +687,7 @@ function useImposedPrintPreview(data: Uint8Array | undefined, pageIndices: numbe
       if (!pageIndices.length) { setPreview({ loading: false, failed: false, pixelWidth: 0, pixelHeight: 0 }); return }
       setPreview({ loading: true, failed: false, pixelWidth: 0, pixelHeight: 0 })
       void (async () => {
-        const { canvas, orientation } = await (sourceDocument ? renderSource() : renderImposed().catch(renderSource))
+        const { canvas, orientation } = await renderImposed().catch(renderSource)
         if (active) setPreview({ image: canvas.toDataURL('image/png'), orientation, loading: false, failed: false, pixelWidth: canvas.width, pixelHeight: canvas.height })
       })().catch(() => { if (active) setPreview({ loading: false, failed: true, pixelWidth: 0, pixelHeight: 0 }) })
     }, 90)
@@ -720,6 +719,7 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
   const [frame, setFrame] = useState(DEFAULT_PRINT_PDF_OPTIONS.frame)
   const [printerName, setPrinterName] = useState('')
   const [grayscale, setGrayscale] = useState(DEFAULT_PRINT_PDF_OPTIONS.grayscale ?? false)
+  const [printAnnotations, setPrintAnnotations] = useState(DEFAULT_PRINT_PDF_OPTIONS.printAnnotations ?? false)
   const [reverseOrder, setReverseOrder] = useState(DEFAULT_PRINT_PDF_OPTIONS.reverseOrder ?? false)
   const [printerSettingsBusy, setPrinterSettingsBusy] = useState(false)
   const [printerSettingsError, setPrinterSettingsError] = useState<string>()
@@ -738,7 +738,7 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
     const result = parsePageSelection(value, pageCount)
     if (!result.invalid.length) { setSelected(new Set(result.pages)); setSheetIndex(0) }
   }
-  const options = useMemo<PrintPdfOptions>(() => ({ pageSize, orientation, duplex, copies, quality, multiPage, rows, columns, scale, frame, grayscale, reverseOrder }), [pageSize, orientation, duplex, copies, quality, multiPage, rows, columns, scale, frame, grayscale, reverseOrder])
+  const options = useMemo<PrintPdfOptions>(() => ({ pageSize, orientation, duplex, copies, quality, multiPage, rows, columns, scale, frame, grayscale, reverseOrder, printAnnotations }), [pageSize, orientation, duplex, copies, quality, multiPage, rows, columns, scale, frame, grayscale, reverseOrder, printAnnotations])
   const sides = useMemo(() => planPrintSides(pages, options), [pages, options])
   const sideCount = sides.length
   const sheetCount = duplex === 'simplex' ? sideCount : Math.ceil(sideCount / 2)
@@ -795,6 +795,7 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
         <div className="print-paper-options">
           <label><input className="print-grayscale" type="checkbox" checked={grayscale} onChange={event => setGrayscale(event.target.checked)} /><span>{ui("ui.printGrayscale")}</span></label>
           <label><input className="print-reverse-order" type="checkbox" checked={reverseOrder} onChange={event => { setReverseOrder(event.target.checked); setSheetIndex(0) }} /><span>{ui("ui.reversePrintOrder")}</span></label>
+          <label><input className="print-annotations" type="checkbox" checked={printAnnotations} onChange={event => setPrintAnnotations(event.target.checked)} /><span>{ui("ui.printAnnotationMarks")}</span></label>
         </div>
         {selectedPrinter && selectedPrinter.supportsDuplex !== true && <details className="print-manual-duplex" open={selectedPrinter.supportsDuplex === false}><summary>{selectedPrinter.supportsDuplex === false ? ui("ui.manualDuplex") : ui("ui.manualDuplexQuestion")}</summary><p>{ui("ui.manualDuplexGuide")}</p><small>{ui("ui.manualDuplexReverseHint")}</small><div className="print-manual-duplex-actions"><button type="button" onClick={() => selectManualDuplexPass(true)}>{ui("ui.manualDuplexOddStep")}</button><button type="button" onClick={() => selectManualDuplexPass(false)}>{ui("ui.manualDuplexEvenStep")}</button></div></details>}
       </section>

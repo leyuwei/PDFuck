@@ -1,5 +1,7 @@
 # PDFuck macOS / Windows 打包指引
 
+**2.2.7 打印批注痕迹修订（Windows x64）**。纸张设置新增批注痕迹开关，沿用 2.2.7 版本号并重新生成安装版与便携版。见 [打印批注痕迹验收](tests/docs/VALIDATION-2.2.7-print-annotations.md)。
+
 **2.2.7 打印纸张设置修订（Windows x64）**。新增灰度和倒序打印，保留版本号并重新生成安装版和便携版。验收范围见 [灰度与倒序打印验收](tests/docs/VALIDATION-2.2.7-paper-options.md)。
 
 **2.2.7 Electron 打印进程修复（Windows x64）**。修复 URF 位图读取崩溃、通用队列无效元数据，并显示具体打印错误。HP 实机长边双面试打通过，另核对五类 Windows 队列的只读路由。见 [2.2.7 打印验收](tests/docs/VALIDATION-2.2.7.md)。

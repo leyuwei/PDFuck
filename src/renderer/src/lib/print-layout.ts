@@ -1,5 +1,7 @@
-import { StandardFonts, degrees, drawObject, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFStream, PDFRef, popGraphicsState, pushGraphicsState, rgb, scale, translate } from 'pdf-lib'
-import { applyMatrix, type Matrix } from './page-coordinates'
+import { StandardFonts, degrees, drawObject, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFStream, PDFRef, type PDFPage, popGraphicsState, pushGraphicsState, rgb, scale, translate } from 'pdf-lib'
+import { applyMatrix, inverseMatrix, pageViewportMatrix, pdfBoundsToDisplayRect, type Matrix } from './page-coordinates'
+import { DEFAULT_ANNOTATION_COLOR } from './annotation-style'
+import type { PdfPoint } from '../types'
 import type { PrintPdfOptions } from '../../../shared/contracts'
 
 const PAPER_SIZES: Record<PrintPdfOptions['pageSize'], [number, number]> = {
@@ -13,7 +15,7 @@ const PAPER_SIZES: Record<PrintPdfOptions['pageSize'], [number, number]> = {
 
 /** Initial UI settings deliberately preserve the source page without an added frame. */
 export const DEFAULT_PRINT_PDF_OPTIONS: PrintPdfOptions = {
-  pageSize: 'A4', orientation: 'auto', duplex: 'simplex', copies: 1, quality: 300, multiPage: false, rows: 2, columns: 2, scale: 100, frame: false, grayscale: false, reverseOrder: false
+  pageSize: 'A4', orientation: 'auto', duplex: 'simplex', copies: 1, quality: 300, multiPage: false, rows: 2, columns: 2, scale: 100, frame: false, grayscale: false, reverseOrder: false, printAnnotations: false
 }
 
 export type ResolvedPrintOrientation = Exclude<PrintPdfOptions['orientation'], 'auto'>
@@ -95,8 +97,105 @@ function numberArray(document: PDFDocument, object?: PDFObject): number[] {
   })
 }
 
+const markupColors: Record<string, string> = {
+  Highlight: DEFAULT_ANNOTATION_COLOR.highlight, StrikeOut: DEFAULT_ANNOTATION_COLOR.delete,
+  Underline: DEFAULT_ANNOTATION_COLOR.underline, Caret: DEFAULT_ANNOTATION_COLOR.insert,
+  Text: DEFAULT_ANNOTATION_COLOR.note, Squiggly: DEFAULT_ANNOTATION_COLOR.underline
+}
+
+function paintMissingPrintAppearance(page: PDFPage, annotation: PDFDict, subtype: string): boolean {
+  const document = page.doc
+  const rect = numberArray(document, annotation.get(PDFName.of('Rect')))
+  if (rect.length !== 4 || !rect.every(Number.isFinite)) return false
+  const rawColor = numberArray(document, annotation.get(PDFName.of('C'))).map(value => Math.min(1, Math.max(0, value)))
+  const fallback = markupColors[subtype] ?? '#173f7a'
+  const [red, green, blue] = rawColor.length === 3 ? rawColor
+    : rawColor.length === 1 ? [rawColor[0], rawColor[0], rawColor[0]]
+      : [1, 3, 5].map(index => parseInt(fallback.slice(index, index + 2), 16) / 255)
+  const color = rgb(red, green, blue)
+  const alpha = resolved(document, annotation.get(PDFName.of('CA')))
+  const opacity = alpha instanceof PDFNumber ? Math.min(1, Math.max(0, alpha.asNumber())) : subtype === 'Highlight' ? .35 : 1
+  const geometry = { ...page.getCropBox(), rotation: page.getRotation().angle }
+  const viewport = pageViewportMatrix(geometry)
+  const toPdf = inverseMatrix(viewport)
+  const line = (start: PdfPoint, end: PdfPoint, thickness: number) => page.drawLine({
+    start: applyMatrix(toPdf, start), end: applyMatrix(toPdf, end), color, thickness, opacity
+  })
+  const fill = (points: PdfPoint[], alpha = opacity) => {
+    const pdf = points.map(point => applyMatrix(toPdf, point))
+    page.drawSvgPath(pdf.map((point, index) => (index ? 'L' : 'M') + point.x + ' ' + -point.y).join(' ') + ' Z', { color, opacity: alpha })
+  }
+  const bounds = pdfBoundsToDisplayRect(rect, geometry)
+  const { x, y, width, height } = bounds
+  if (subtype === 'Text' || subtype === 'Caret') {
+    if (width <= 0 || height <= 0) return false
+    if (subtype === 'Caret') fill([{ x, y: y + height }, { x: x + width / 2, y }, { x: x + width, y: y + height }])
+    else {
+      fill([{ x, y }, { x: x + width, y }, { x: x + width, y: y + height * .75 },
+        { x: x + width * .52, y: y + height * .75 }, { x: x + width * .28, y: y + height }, { x: x + width * .28, y: y + height * .75 }, { x, y: y + height * .75 }], opacity * .65)
+      line({ x: x + width * .19, y: y + height * .28 }, { x: x + width * .81, y: y + height * .28 }, Math.min(2, height * .08))
+      line({ x: x + width * .19, y: y + height * .5 }, { x: x + width * .65, y: y + height * .5 }, Math.min(2, height * .08))
+    }
+    return true
+  }
+
+  if (['Highlight', 'Underline', 'StrikeOut', 'Squiggly'].includes(subtype)) {
+    const quads = numberArray(document, annotation.get(PDFName.of('QuadPoints')))
+    const regions: PdfPoint[][] = []
+    for (let start = 0; start + 7 < quads.length; start += 8) {
+      const points = []
+      for (let i = start; i < start + 8; i += 2) points.push(applyMatrix(viewport, { x: quads[i], y: quads[i + 1] }))
+      regions.push(points)
+    }
+    if (!regions.length && width > 0 && height > 0) regions.push([{ x, y }, { x: x + width, y }, { x, y: y + height }, { x: x + width, y: y + height }])
+    for (const points of regions) {
+      points.sort((a, b) => a.y - b.y)
+      const [topLeft, topRight] = points.slice(0, 2).sort((a, b) => a.x - b.x)
+      const [bottomLeft, bottomRight] = points.slice(2).sort((a, b) => a.x - b.x)
+      const blend = (start: PdfPoint, end: PdfPoint, t: number): PdfPoint => ({ x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t })
+      const level = subtype === 'StrikeOut' ? .53 : .94
+      const left = blend(topLeft, bottomLeft, level), right = blend(topRight, bottomRight, level)
+      const thickness = Math.max(.7, Math.min(2.5, Math.hypot(topLeft.x - bottomLeft.x, topLeft.y - bottomLeft.y) * .1))
+      if (subtype === 'Highlight') fill([topLeft, topRight, bottomRight, bottomLeft])
+      else if (subtype === 'Squiggly') {
+        const count = Math.min(2048, Math.max(2, Math.ceil(Math.hypot(right.x - left.x, right.y - left.y) / 3)))
+        let previous = left
+        for (let i = 1; i <= count; i++) {
+          const point = blend(left, right, i / count)
+          if (i % 2) point.y -= thickness
+          line(previous, point, thickness)
+          previous = point
+        }
+      } else line(left, right, thickness)
+    }
+    return regions.length > 0
+  }
+
+  const border = resolved(document, annotation.get(PDFName.of('BS')))
+  const pen = border instanceof PDFDict ? resolved(document, border.get(PDFName.of('W'))) : undefined
+  const thickness = pen instanceof PDFNumber ? Math.max(.5, Math.min(24, pen.asNumber())) : 1.5
+  if (subtype === 'Square' || subtype === 'Circle') {
+    if (width <= 0 || height <= 0) return false
+    const [left, bottom, right, top] = rect
+    if (subtype === 'Square') page.drawRectangle({ x: left, y: bottom, width: right - left, height: top - bottom, borderColor: color, borderWidth: thickness, borderOpacity: opacity })
+    else page.drawEllipse({ x: (left + right) / 2, y: (bottom + top) / 2, xScale: (right - left) / 2, yScale: (top - bottom) / 2, borderColor: color, borderWidth: thickness, borderOpacity: opacity })
+    return true
+  }
+  const ink = resolved(document, annotation.get(PDFName.of('InkList')))
+  const paths = subtype === 'Ink' && ink instanceof PDFArray ? ink.asArray().map(path => numberArray(document, path))
+    : subtype === 'Line' ? [numberArray(document, annotation.get(PDFName.of('L')))]
+      : subtype === 'Polygon' || subtype === 'PolyLine' ? [numberArray(document, annotation.get(PDFName.of('Vertices')))] : []
+  for (const path of paths) {
+    if (subtype === 'Polygon' && path.length >= 6) path.push(path[0], path[1])
+    for (let i = 2; i + 1 < path.length; i += 2) {
+      page.drawLine({ start: { x: path[i - 2], y: path[i - 1] }, end: { x: path[i], y: path[i + 1] }, color, thickness, opacity })
+    }
+  }
+  return paths.some(path => path.length >= 4)
+}
+
 /** embedPage omits annotations; paint printable native forms and editable appearances into this temporary copy. */
-export function flattenPdfuckAnnotationsForPrint(document: PDFDocument): number {
+export function flattenPdfuckAnnotationsForPrint(document: PDFDocument, printAnnotations = false): number {
   let flattened = 0
   for (const page of document.getPages()) {
     const annotations = page.node.Annots()
@@ -105,17 +204,24 @@ export function flattenPdfuckAnnotationsForPrint(document: PDFDocument): number 
       const annotation = resolved(document, item)
       if (!(annotation instanceof PDFDict)) continue
       const flagObject=resolved(document,annotation.get(PDFName.of('F'))),flags=flagObject instanceof PDFNumber?flagObject.asNumber():0
-      if ((flags & 3) || !(flags & 4) && !PDFUCK_PRINT_KEYS.some(key=>annotation.has(key))) continue
+      if (flags & 3) continue
+      const subtypeObject = resolved(document, annotation.get(PDFName.of('Subtype')))
+      const subtype = subtypeObject instanceof PDFName ? subtypeObject.decodeText() : ''
+      const pageContent = PDFUCK_PRINT_KEYS.some(key => annotation.has(key))
+      const form = subtype === 'Widget'
+      if (!pageContent && (form ? !(flags & 4) : !printAnnotations || (!(flags & 4) && (flags & 32)) || ['Popup', 'Link'].includes(subtype))) continue
       const appearanceDictionary = resolved(document, annotation.get(PDFName.of('AP')))
-      if (!(appearanceDictionary instanceof PDFDict)) continue
-      let normalObject = appearanceDictionary.get(PDFName.of('N'))
+      let normalObject = appearanceDictionary instanceof PDFDict ? appearanceDictionary.get(PDFName.of('N')) : undefined
       let appearance = resolved(document, normalObject)
       if (appearance instanceof PDFDict) {
         const state=annotation.get(PDFName.of('AS'))
         normalObject=appearance.get(state instanceof PDFName?state:PDFName.of('Off'))
         appearance=resolved(document,normalObject)
       }
-      if (!(appearance instanceof PDFStream)) continue
+      if (!(appearance instanceof PDFStream)) {
+        if (!pageContent && !form && paintMissingPrintAppearance(page, annotation, subtype)) flattened += 1
+        continue
+      }
       const [left, bottom, right, top] = numberArray(document, annotation.get(PDFName.of('Rect')))
       const box = numberArray(document, appearance.dict.get(PDFName.of('BBox'))), transform=numberArray(document,appearance.dict.get(PDFName.of('Matrix')))
       const matrix:Matrix=transform.length===6&&transform.every(Number.isFinite)?transform as Matrix:[1,0,0,1,0,0]
@@ -132,13 +238,13 @@ export function flattenPdfuckAnnotationsForPrint(document: PDFDocument): number 
   return flattened
 }
 
-async function preparePrintAnnotations(source: PDFDocument): Promise<void> {
+async function preparePrintAnnotations(source: PDFDocument, options: PrintPdfOptions): Promise<void> {
   const fields=source.getForm().getFields().filter(field=>field.acroField.getWidgets().some(widget=>!widget.dict.has(PDFName.of('AP'))))
   if(fields.length) {
     const font=await source.embedFont(StandardFonts.Helvetica)
     for(const field of fields)field.defaultUpdateAppearances(font)
   }
-  flattenPdfuckAnnotationsForPrint(source)
+  flattenPdfuckAnnotationsForPrint(source, options.printAnnotations)
 }
 
 /** Group source pages into imposed sides before arranging the physical sheets. */
@@ -164,7 +270,11 @@ async function createImposedPrintJobFromSource(source: PDFDocument, sides: numbe
   const orientations: ResolvedPrintOrientation[] = []
   for (const side of sides) {
     const embeddedPages = []
-    for (const index of side) embeddedPages.push(await output.embedPage(sourcePages[index]))
+    for (const index of side) {
+      const page = sourcePages[index]
+      if (!page.node.Contents()) page.pushOperators(pushGraphicsState(), popGraphicsState())
+      embeddedPages.push(await output.embedPage(page))
+    }
     const pageSizes = embeddedPages.map(page => ({ width: page.width, height: page.height }))
     const orientation = side.length ? printSheetOrientation(pageSizes, 0, options)
       : orientations.at(-1) ?? (options.orientation === 'landscape' ? 'landscape' : 'portrait')
@@ -186,7 +296,7 @@ async function createImposedPrintJobFromSource(source: PDFDocument, sides: numbe
 
 export async function createImposedPrintSides(data: Uint8Array, sides: number[][], options: PrintPdfOptions): Promise<ImposedPrintJob> {
   const source = await PDFDocument.load(data)
-  await preparePrintAnnotations(source)
+  await preparePrintAnnotations(source, options)
   return createImposedPrintJobFromSource(source, sides, options)
 }
 
@@ -202,7 +312,7 @@ export function planPrintPreparation(pageIndices: number[], options: PrintPdfOpt
 
 export async function* imposePrintChunks(data: Uint8Array, chunks: number[][][], options: PrintPdfOptions): AsyncGenerator<Uint8Array> {
   const source = await PDFDocument.load(data)
-  await preparePrintAnnotations(source)
+  await preparePrintAnnotations(source, options)
   for (const sides of chunks) yield (await createImposedPrintJobFromSource(source, sides, options)).data
 }
 

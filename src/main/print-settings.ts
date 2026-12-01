@@ -15,6 +15,7 @@ export function validPrintOptions(value: unknown): value is PrintPdfOptions {
     && typeof options.frame === 'boolean'
     && (options.grayscale === undefined || typeof options.grayscale === 'boolean')
     && (options.reverseOrder === undefined || typeof options.reverseOrder === 'boolean')
+    && (options.printAnnotations === undefined || typeof options.printAnnotations === 'boolean')
 }
 
 /**
