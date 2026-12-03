@@ -358,6 +358,13 @@
       "widgets": 0,
       "bytes": 23870,
       "sha256": "f2e08407175b7bbd3196860b24e71fba92876323e9ff1240732dbf6957407c30"
+    },
+    {
+      "file": "154509eadd15468a84ea2631a441658a.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 33881,
+      "sha256": "5c5379c0de06bfce726422d619c015851303c019b53b6e8546ec3367ac37da32"
     }
   ]
 }

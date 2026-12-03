@@ -45,7 +45,7 @@ import { KIND_LABEL, PdfDocumentModel } from './lib/pdf-document'
 import type { AnnotationKind, AnnotationRecord, AnnotationReply, CanvasAction, ImageDraft, ImageObjectRecord, ModuleKey, PageNumberSettings, PdfBookmark, PdfRect, TextObjectRecord, TextSelection, Tool, ViewMode, WatermarkSettings } from './types'
 import { commitFocusedFormField, writeFormField } from './lib/pdf-form-fields'
 import type { DetachedPdfDocument, DocumentTabsSnapshot, ImageImportFile, ManagedPdfDocument, PdfImportFile, PdfRangeSource, PdfSecurityInfo, PrinterDescriptor, PrintPdfOptions, ReadingPosition, RecentPdf } from '../../shared/contracts'
-import type { ExportFormat, LargePdfBookmark, LargePdfEdit } from '../../shared/contracts'
+import type { BlankPages, ExportFormat, LargePdfBookmark, LargePdfEdit } from '../../shared/contracts'
 import { cleanDocumentName } from '../../shared/window-session'
 import { isInterfaceLanguage, translateMessage, type InterfaceLanguage } from '../../shared/i18n-catalogue'
 import { normalizeCopiedText } from './lib/clipboard-text'
@@ -2058,10 +2058,10 @@ export default function App() {
       if (activeDocumentIdRef.current === session.id) setDialog({ type })
     })
   }
-  const arrangeLargePages = (pages: number[], rotations: Record<number, number>) => {
+  const arrangeLargePages = (pages: number[], rotations: Record<number, number>, blanks: BlankPages) => {
     void runRangeTransition(async session => {
       if (activeDocumentIdRef.current === session.id) setStatus('pdf.largeProcessing')
-      await materializeRange(session, session.module, { pages, rotations })
+      await materializeRange(session, session.module, { pages, rotations, blanks })
     })
   }
   const selectModule = (value: ModuleKey) => {
@@ -2333,7 +2333,7 @@ export default function App() {
     {dialog?.type === 'save_as_required' && <SaveAsRequiredDialog target={dialog.target} onCancel={() => setDialog(null)} onSaveAs={() => { setDialog(null); void savePdf(true) }} />}
     {dialog?.type === 'new_document' && <NewDocumentDialog busy={creatingDocument} onCancel={() => { setDialog(null); window.document.querySelector<HTMLButtonElement>('.new-document-button')?.focus() }} onCreate={type => void createTextDocument(type)} />}
     {dialog?.type === 'open_pdf' && <OpenPdfDialog recent={recentFiles} onCancel={() => setDialog(null)} onOpen={(path) => { setDialog(null); void openPath(path) }} onBrowse={() => { setDialog(null); void chooseOpen() }} onClear={() => void clearRecentFiles(true)} />}
-    {dialog?.type === 'manage_pages' && (data || viewerDocument) && <PageManagerDialog rangeSource={rangeSource} sourceDocument={rangeSource || previewData === data ? viewerDocument : undefined} data={previewData || data} pageCount={pageCount} currentPage={currentPage} onCancel={() => setDialog(null)} onSubmit={(order, rotations) => { setDialog(null); if (rangeSource) void arrangeLargePages(order, rotations); else void mutate((model) => model.arrangePages(order, rotations), '页面已调整；可保存 PDF 以保留修改') }} />}
+    {dialog?.type === 'manage_pages' && (data || viewerDocument) && <PageManagerDialog rangeSource={rangeSource} sourceDocument={rangeSource || previewData === data ? viewerDocument : undefined} data={previewData || data} pageCount={pageCount} currentPage={currentPage} onCancel={() => setDialog(null)} onSubmit={(order, rotations, blanks) => { setDialog(null); if (rangeSource) void arrangeLargePages(order, rotations, blanks); else void mutate((model) => model.arrangePages(order, rotations, blanks), '页面已调整；可保存 PDF 以保留修改') }} />}
     {dialog?.type === 'merge_destination' && <UnsavedCloseDialog title={ui('ui.mergePdfFromFiles')} message={ui('ui.mergeDestinationQuestion')} saveLabel={ui('ui.insertIntoCurrentDocument')} discardLabel={ui('ui.createNewMergedDocument')} onDecision={(decision) => { setDialog(null); if (decision !== 'cancel') void chooseMergeFiles(decision === 'discard') }} />}
     {dialog?.type === 'merge_files' && <MergeFilesDialog files={dialog.files} pageCount={dialog.pageCount} creating={dialog.creating} onCancel={() => setDialog(null)} onSubmit={(result) => { setDialog(null); void confirmMergeFiles(result.files, result.insertion, dialog.creating) }} />}
     {dialog?.type === 'convert_drop' && <ConfirmDialog title={ui('ui.convertDroppedFileTitle')} message={t('ui.convertDroppedFileMessage', { name: dialog.name })} confirmLabel={ui('ui.convertDroppedFileConfirm')} destructive={false} onCancel={() => setDialog(null)} onConfirm={() => { const path = dialog.path; setDialog(null); void convertDroppedFile(path) }} />}

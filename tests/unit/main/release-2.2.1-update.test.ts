@@ -10,7 +10,7 @@ import { prepareUpdateLaunch } from '../../../src/main/update-installer'
 
 const { openPath, spawn } = vi.hoisted(() => ({ openPath: vi.fn(), spawn: vi.fn() }))
 vi.mock('electron', () => ({ shell: { openPath } }))
-vi.mock('node:child_process', () => ({ spawn }))
+vi.mock('node:child_process', () => ({ spawn, execFile: (_command: string, _args: string[], _options: unknown, done: Function) => done(null, '', '') }))
 
 it('defers the Windows shell launch and reports a refused elevation as a handled failure', async () => {
   const file = 'C:\\Users\\Test User\\更新\\PDFuck-2.2.1-Windows-Setup.exe'
@@ -32,6 +32,7 @@ it('handles an asynchronous macOS helper startup error and preserves the exit wa
     const script = await readFile(join(root, 'install-update.sh'), 'utf8')
     expect(script).toContain(`while /bin/kill -0 ${process.pid}`)
     const pending = launch()
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalled())
     child.emit('error', new Error('EACCES'))
     await expect(pending).rejects.toThrow('EACCES')
     expect(child.unref).not.toHaveBeenCalled()

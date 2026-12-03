@@ -1,5 +1,6 @@
 import { SidebarCollapseButton } from './SidebarCollapseButton'
 import { LanguagePicker } from './LanguagePicker'
+import { PickerChevron } from './PickerChevron'
 import { ReadingIcon } from './ReadingIcon'
 import { useAnnotationView, saveAnnotationView } from '../lib/annotation-preferences'
 import { InterfaceSizeDialog } from './InterfaceSizeDialog'
@@ -144,7 +145,49 @@ export function ThemeColorPicker({ label, value, theme, disabled = false, onChan
   const drag = (select: (event: React.PointerEvent<HTMLDivElement>) => void) => (event: React.PointerEvent<HTMLDivElement>) => { event.currentTarget.setPointerCapture(event.pointerId); select(event) }
   const move = (select: (event: React.PointerEvent<HTMLDivElement>) => void) => (event: React.PointerEvent<HTMLDivElement>) => { if (event.buttons) select(event) }
   const updateHex = (next: string) => { setHex(next); if (isHexColor(next)) commit(hexToHsv(next)) }
-  return <><div className="theme-color-picker"><button type="button" className="theme-color-trigger" disabled={disabled} aria-label={t('theme.set', { label })} aria-expanded={open} onClick={() => setOpen((current) => !current)}><i style={{ backgroundColor: value }} /><span>{value.toUpperCase()}</span><b aria-hidden="true">⌄</b></button></div>{open && createPortal(<div className={`theme-color-dialog-backdrop ${theme === 'dark' ? 'theme-dark' : ''}`} onPointerDown={() => setOpen(false)}><div className="theme-color-popover" role="dialog" aria-modal="true" aria-label={t('theme.dialog', { label })} onPointerDown={(event) => event.stopPropagation()}><div className="theme-color-popover-heading"><div><span>{label}</span></div><button type="button" aria-label={t('theme.close', { label })} onClick={() => setOpen(false)}>×</button></div><div className="theme-color-editor-label"><span>{ui("ui.saturationBrightness")}</span><b>{hsvToHex(hsv).toUpperCase()}</b></div><div className="theme-color-field" aria-label={ui("ui.saturationAndBrightness")} style={{ background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${hsv.h} 100% 50%))` }} onPointerDown={drag(chooseSaturation)} onPointerMove={move(chooseSaturation)}><i style={{ left: `${hsv.s}%`, top: `${100 - hsv.v}%` }} /></div><div className="theme-color-editor-label hue-label"><span>{ui("ui.hue")}</span><b>{ui("ui.dragToAdjust")}</b></div><div className="theme-color-hue" role="slider" aria-label={ui("ui.hue")} aria-valuemin={0} aria-valuemax={359} aria-valuenow={hsv.h} tabIndex={0} onPointerDown={drag(chooseHue)} onPointerMove={move(chooseHue)} onKeyDown={(event) => { if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') { event.preventDefault(); commit({ ...hsv, h: hsv.h - 1 }) } if (event.key === 'ArrowRight' || event.key === 'ArrowUp') { event.preventDefault(); commit({ ...hsv, h: hsv.h + 1 }) } }}><i style={{ left: `${hsv.h / 359 * 100}%` }} /></div><div className="theme-color-hex"><span style={{ backgroundColor: hsvToHex(hsv) }} /><input aria-label={t('theme.hex', { label })} value={hex} maxLength={7} spellCheck={false} onChange={(event) => updateHex(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && isHexColor(hex)) setOpen(false) }} /><button type="button" disabled={!isHexColor(hex)} onClick={() => setOpen(false)}>{ui("ui.done")}</button></div><div className="theme-color-presets"><span>{ui("ui.suggestedColors")}</span><div>{THEME_COLORS.map(([name, color]) => <button type="button" key={color} className={value.toLowerCase() === color ? 'active' : ''} style={{ backgroundColor: color }} aria-label={`${label}：${ui(name)}`} title={ui(name)} onClick={() => { onChange(color); setOpen(false) }} />)}</div></div></div></div>, document.body)}</>
+  const trigger = useRef<HTMLButtonElement>(null)
+  function dismiss() {
+    setOpen(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
+  return <>
+    <div className="theme-color-picker">
+      <button ref={trigger} type="button" className="theme-color-trigger" disabled={disabled} aria-label={t('theme.set', { label })}
+        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(current => !current)}>
+        <i style={{ backgroundColor: value }} /><span dir="ltr">{value.toUpperCase()}</span><PickerChevron />
+      </button>
+    </div>
+    {open && createPortal(<div className={`modal-backdrop theme-color-dialog-backdrop${theme === 'dark' ? ' theme-dark' : ''}`}
+      onPointerDown={event => { if (event.currentTarget === event.target) dismiss() }}
+      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss() } }}>
+      <ScrollWindow className="modal theme-color-popover" onDismiss={dismiss} role="dialog" aria-modal="true" aria-label={t('theme.dialog', { label })}>
+        <header className="theme-color-popover-heading"><h2>{label}</h2></header>
+        <div className="theme-color-editor-label"><span>{ui('ui.saturationBrightness')}</span><b dir="ltr">{hsvToHex(hsv).toUpperCase()}</b></div>
+        <div className="theme-color-field" aria-label={ui('ui.saturationAndBrightness')}
+          style={{ background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${hsv.h} 100% 50%))` }}
+          onPointerDown={drag(chooseSaturation)} onPointerMove={move(chooseSaturation)}>
+          <i style={{ left: `${hsv.s}%`, top: `${100 - hsv.v}%` }} />
+        </div>
+        <div className="theme-color-editor-label hue-label"><span>{ui('ui.hue')}</span><b>{ui('ui.dragToAdjust')}</b></div>
+        <div className="theme-color-hue" role="slider" aria-label={ui('ui.hue')} aria-valuemin={0} aria-valuemax={359} aria-valuenow={hsv.h} tabIndex={0}
+          onPointerDown={drag(chooseHue)} onPointerMove={move(chooseHue)} onKeyDown={event => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') { event.preventDefault(); commit({ ...hsv, h: hsv.h - 1 }) }
+            if (event.key === 'ArrowRight' || event.key === 'ArrowUp') { event.preventDefault(); commit({ ...hsv, h: hsv.h + 1 }) }
+          }}>
+          <i style={{ left: `${hsv.h / 359 * 100}%` }} />
+        </div>
+        <div className="theme-color-hex"><span style={{ backgroundColor: hsvToHex(hsv) }} />
+          <input autoFocus dir="ltr" aria-label={t('theme.hex', { label })} value={hex} maxLength={7} spellCheck={false}
+            onChange={event => updateHex(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && isHexColor(hex)) dismiss() }} />
+          <button type="button" disabled={!isHexColor(hex)} onClick={dismiss}>{ui('ui.done')}</button>
+        </div>
+        <div className="theme-color-presets"><span>{ui('ui.suggestedColors')}</span><div>{THEME_COLORS.map(([name, color]) =>
+          <button type="button" key={color} className={value.toLowerCase() === color ? 'active' : ''} style={{ backgroundColor: color }}
+            aria-label={`${label}：${ui(name)}`} title={ui(name)} onClick={() => { onChange(color); dismiss() }} />
+        )}</div></div>
+      </ScrollWindow>
+    </div>, document.body)}
+  </>
 }
 
 export function ToolPanel(props: Props) {

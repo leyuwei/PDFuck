@@ -1,8 +1,10 @@
 import { floatingTop, useFloatingWindow } from '../lib/floating-window'
-import { Children, cloneElement, isValidElement, useEffect, useRef, type ComponentPropsWithRef, type ReactNode } from 'react'
+import { ui, useInterfaceLanguage } from '../lib/i18n'
+import { Children, cloneElement, isValidElement, useEffect, useRef, type ComponentPropsWithRef, type ReactElement, type ReactNode } from 'react'
 
 /** The heading is outside the scrollport, so scrollbars cannot cross its title. */
-export function ScrollWindow({ children, footer, className = '', autoHideScrollbar = false, ref: externalRef, ...props }: ComponentPropsWithRef<'div'> & { autoHideScrollbar?: boolean; footer?: ReactNode }) {
+export function ScrollWindow({ children, footer, className = '', autoHideScrollbar = false, onDismiss, ref: externalRef, ...props }: ComponentPropsWithRef<'div'> & { autoHideScrollbar?: boolean; footer?: ReactNode; onDismiss?(): void }) {
+  useInterfaceLanguage()
   const body = useRef<HTMLDivElement>(null)
   const automaticDrag = className.split(/\s+/).includes('modal') && !externalRef
   const floating = useFloatingWindow(automaticDrag, false, { storageKey: `pdfuck.modal-window.${className.trim().split(/\s+/).sort().join('.')}.v1` })
@@ -38,6 +40,25 @@ export function ScrollWindow({ children, footer, className = '', autoHideScrollb
   }, [autoHideScrollbar])
   const items = Children.toArray(children)
   const first = items[0]
-  const heading = isValidElement(first) ? first : undefined
-  return <div {...props} ref={automaticDrag ? floating.ref : externalRef} data-floating-window={automaticDrag || undefined} style={automaticDrag ? {...props.style,...floating.style,position:'fixed'} : props.style} className={`${className} scroll-window`}>{heading && automaticDrag ? cloneElement(heading as React.ReactElement<Record<string, unknown>>, {...floating.dragHandlers,'data-floating-heading':true}) : heading}<div ref={body} className={`window-scroll-body${autoHideScrollbar ? ' auto-hide-scrollbar' : ''}`}>{heading ? items.slice(1) : items}</div>{footer}</div>
+  const heading = isValidElement(first) ? first as ReactElement<{ children?: ReactNode }> : undefined
+  const headingProps = automaticDrag ? { ...floating.dragHandlers, 'data-floating-heading': true } : {}
+  const close = onDismiss && <button type="button" className="floating-close" aria-label={ui('ui.close')} onClick={onDismiss}>
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7" /></svg>
+  </button>
+  let title = heading
+  if (heading && close && /^h[1-6]$/.test(String(heading.type))) {
+    title = <header {...headingProps}>{heading}{close}</header>
+  } else if (heading && close) {
+    title = cloneElement(heading, headingProps, heading.props.children, close)
+  } else if (heading && automaticDrag) {
+    title = cloneElement(heading, headingProps)
+  }
+  const role = props.role || (onDismiss ? 'dialog' : undefined)
+  return <div {...props} role={role} aria-modal={props['aria-modal'] ?? (onDismiss && automaticDrag ? true : undefined)}
+    ref={automaticDrag ? floating.ref : externalRef} data-floating-window={automaticDrag || undefined}
+    style={automaticDrag ? { ...props.style, ...floating.style, position: 'fixed' } : props.style} className={`${className} scroll-window`}>
+    {title}
+    <div ref={body} className={`window-scroll-body${autoHideScrollbar ? ' auto-hide-scrollbar' : ''}`}>{heading ? items.slice(1) : items}</div>
+    {footer}
+  </div>
 }

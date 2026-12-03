@@ -117,7 +117,7 @@
 .annotation-lab .ai-advanced { margin-bottom: 16px; }
 .annotation-lab .ai-advanced > summary { padding: 10px 0; font-weight: 650; cursor: pointer; }
 .annotation-lab .ai-model-settings textarea { min-height: 100px; resize: vertical; }
-.annotation-lab .ai-model-settings .ai-profile-form footer { position: sticky; bottom: 0; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: auto 0 0; padding: 14px 0; background: #fff; border-top: 1px solid #dce3ef; z-index: 1; }
+.annotation-lab .ai-model-settings .ai-profile-form footer { position: sticky; bottom: 0; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: auto 0 0; padding: var(--floating-action-gap) 0 var(--floating-content-inset); background: #fff; border-top: 1px solid var(--floating-heading-border); z-index: 1; }
 .annotation-lab .ai-model-settings .ai-profile-form footer > button { min-height: 36px; height: auto; padding: 7px 12px; }
 .theme-dark .annotation-lab .ai-active-model { background: #263448; border-color: #40516a; }
 .theme-dark .annotation-lab .ai-active-model > span { background: #20392f; color: #b3e6cd; }

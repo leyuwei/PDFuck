@@ -17,7 +17,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AnnotationKind, AnnotationReply, PageNumberSettings, TextStyle, WatermarkSettings } from '../types'
 import { fontCssFamily, fontOptionsFor, normalizeFontFamily } from '../lib/text-fonts'
 import { nativePagePreferred, paintNativePdfPage } from '../lib/range-page-render'
-import type { PdfRangeSource, PdfImportFile, PrinterDescriptor, PrintPdfOptions, RecentPdf, UpdateCheckResult } from '../../../shared/contracts'
+import type { BlankPages, PdfRangeSource, PdfImportFile, PrinterDescriptor, PrintPdfOptions, RecentPdf, UpdateCheckResult } from '../../../shared/contracts'
 import { allPageIndices, compactPageSelection, parsePageSelection } from '../lib/page-selection'
 import { DEFAULT_ANNOTATION_COLOR } from '../lib/annotation-style'
 import { AnnotationColorPicker, AnnotationReplyPicker } from './AnnotationControls'
@@ -62,10 +62,10 @@ export function AnnotationDialog({ state, onCancel, onSubmit, aiSuggestionsEnabl
   const returnToEditor = () => { setSuggesting(false); onSuggestionEnd?.() }
   useEffect(() => () => onSuggestionEnd?.(), [onSuggestionEnd])
   useLayoutEffect(() => {
-    const body = floating.ref.current?.querySelector('.window-scroll-body')
+    const dialog = floating.ref.current
+    dialog?.querySelector<HTMLElement>(suggesting ? '.annotation-suggestion-back' : '.rich-editor-content')?.focus({ preventScroll: true })
+    const body = dialog?.querySelector('.window-scroll-body')
     if (body) body.scrollTop = 0
-    if (suggesting) floating.ref.current?.querySelector<HTMLButtonElement>('.annotation-suggestion-back')?.focus()
-    else floating.ref.current?.querySelector<HTMLElement>('.rich-editor-content')?.focus({ preventScroll: true })
   }, [suggesting])
   const backgroundPointer = useRef(false)
   const labels: Record<AnnotationKind, string> = { highlight: ui("ui.highlightDescription"), note: ui("ui.annotationContent"), replace: ui("ui.replaceWith"), insert: ui("ui.insertText"), delete: ui("ui.deletionMark"), underline: ui("ui.underlineDescription"), ai_polish: ui("ui.aiPolish") }
@@ -80,7 +80,7 @@ export function AnnotationDialog({ state, onCancel, onSubmit, aiSuggestionsEnabl
       returnToEditor()
     } })
   }
-  const actions = !suggesting && <div className="modal-actions annotation-dialog-actions">{state.edit && aiSuggestionsEnabled && <button type="button" className="annotation-ai-suggestion" onClick={suggest}>{ui("ui.generateAiRevisionAdvice")}</button>}<button type="button" onClick={onCancel}>{ui("ui.cancel")}</button><button type="button" className="primary" disabled={!state.optional && !value.trim()} onClick={() => submit()}>{ui("ui.confirm")}</button></div>
+  const actions = !suggesting && <div className="modal-actions annotation-dialog-actions"><button type="button" onClick={onCancel}>{ui("ui.cancel")}</button><button type="button" className="primary" disabled={!state.optional && !value.trim()} onClick={() => submit()}>{ui("ui.confirm")}</button></div>
   return <div className={`modal-backdrop annotation-dialog-backdrop${suggesting ? ' annotation-suggestion-mode' : ''}`} onPointerDown={(event) => { backgroundPointer.current = event.button === 0 && event.target === event.currentTarget }} onPointerCancel={() => { backgroundPointer.current = false }} onClick={(event) => { if (!suggesting && backgroundPointer.current && event.target === event.currentTarget) onCancel(); backgroundPointer.current = false }} onKeyDownCapture={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); if (suggesting) returnToEditor(); else onCancel() } }}><ScrollWindow ref={floating.ref} className="modal annotation-dialog" role="dialog" aria-modal={!suggesting} aria-labelledby="annotation-dialog-title" style={floating.style} footer={actions}><div className="annotation-dialog-heading" {...floating.dragHandlers}><h2 id="annotation-dialog-title">{suggesting ? ui("ui.annotationSuggestions") : state.edit ? ui("ui.editAnnotation") : labels[state.kind]}</h2>{suggesting && <button type="button" className="annotation-suggestion-back" onClick={returnToEditor}>{ui("ui.backToAnnotationEditor")}</button>}<button type="button" className="annotation-dialog-close" aria-label={ui("ui.close")} title={ui("ui.close")} onClick={onCancel}>×</button></div>
     <section className="annotation-source" aria-labelledby="annotation-source-title" aria-busy={state.sourceLoading || false}>
       <div className="annotation-source-heading"><b id="annotation-source-title">{ui('ui.annotationSource')}</b></div>
@@ -95,6 +95,7 @@ export function AnnotationDialog({ state, onCancel, onSubmit, aiSuggestionsEnabl
     </section>
     <div className="annotation-editor-fields" hidden={suggesting}><AnnotationEditSplit enabled={annotationView.markdown} preview={<AnnotationContent text={value} marks={marks} markdown />}><AnnotationRichEditor autoFocus headingAction={<label className="annotation-markdown-toggle"><input type="checkbox" checked={annotationView.markdown} onChange={event => saveAnnotationView({ markdown: event.target.checked })} /><span>{ui('ui.renderAnnotationMarkdown')}</span></label>} tools={<AnnotationColorPicker compact color={color} onChange={setColor} />} label={ui("ui.annotationContent")} text={value} marks={marks} onChange={(content, next) => { setValue(content); setMarks(next) }} onSubmit={() => { if (state.optional || value.trim()) submit() }} /></AnnotationEditSplit>
     {state.edit && <details ref={replySection} className="annotation-reply-section"><summary>{ui("ui.reply")}</summary><AnnotationReplyPicker reply={reply} onChange={setReply} /></details>}
+    {state.edit && aiSuggestionsEnabled && <button type="button" className="annotation-ai-suggestion" onClick={suggest}>{ui("ui.generateAiRevisionAdvice")}</button>}
     </div><div className="annotation-suggestion-stage" hidden={!suggesting}><p className="annotation-suggestion-draft-hint">{ui("ui.annotationSuggestionDraftHint")}</p><div ref={suggestionHost} /></div></ScrollWindow></div>
 }
 
@@ -104,7 +105,7 @@ export function TextDialog({ initial, edit = false, onCancel, onSubmit }: { init
   const [text, setText] = useState(initial?.text || '')
   const [style, setStyle] = useState<TextStyle>(() => initial?.style || loadAddTextStyle())
   const textareaRef = useDeferredFocus<HTMLTextAreaElement>()
-  return <div className="modal-backdrop"><ScrollWindow className="modal text-dialog"><h2>{edit ? ui("ui.editText") : ui("ui.addText")}</h2><p>{ui("ui.setTheTextAndItsDisplayFormatDragItOn")}</p><textarea ref={textareaRef} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => event.stopPropagation()} />
+  return <div className="modal-backdrop"><ScrollWindow className="modal text-dialog" onDismiss={onCancel} aria-labelledby="text-editor-title"><h2 id="text-editor-title">{edit ? ui("ui.editText") : ui("ui.addText")}</h2><p>{ui("ui.setTheTextAndItsDisplayFormatDragItOn")}</p><textarea ref={textareaRef} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => event.stopPropagation()} />
     <div className="format-grid"><label>{ui("ui.font")}<select value={normalizeFontFamily(style.font)} onChange={(event) => setStyle({ ...style, font: event.target.value })}>{fontOptionsFor(style.font).map((option) => <option key={option.value} value={option.value}>{localizedFontLabel(option.label)}</option>)}</select></label>
       <label>{ui("ui.fontSize")}<input type="number" min="6" max="144" value={style.size} onChange={(event) => setStyle({ ...style, size: Number(event.target.value) })} /></label>
       <label>{ui("ui.color")}<input type="color" value={style.color} onChange={(event) => setStyle({ ...style, color: event.target.value })} /></label>
@@ -121,7 +122,7 @@ export function PageNumberDialog({ initial, existingCount, pageCount, onCancel, 
   const separator = totalMatch?.[1] ?? ' / '
   const error = validatePageNumberTemplate(settings.template)
   const update = <K extends keyof PageNumberSettings,>(key: K, value: PageNumberSettings[K]) => setSettings((current) => ({ ...current, [key]: value }))
-  return <div className="modal-backdrop page-number-backdrop"><ScrollWindow className="modal page-number-dialog" role="dialog" aria-modal="true" aria-labelledby="page-number-title">
+  return <div className="modal-backdrop page-number-backdrop"><ScrollWindow className="modal page-number-dialog" onDismiss={onCancel} role="dialog" aria-modal="true" aria-labelledby="page-number-title">
     <header className="page-number-heading"><span aria-hidden="true">#</span><div><h2 id="page-number-title">{ui("ui.addPageNumbers")}</h2><p>{ui("ui.relativeMarginsAdaptAutomaticallyToPortraitLandscapeAndMixedPage")}</p></div></header>
     {existingCount > 0 && <div className="page-number-existing"><b>{ui("ui.existingPageNumbersFound")}</b><span>{t('pageNumbers.existing', { count: existingCount })}</span></div>}
     <section className="page-number-section"><h3>{ui("ui.pageNumberContent")}</h3><div className="segmented page-number-presets"><button type="button" className={preset === 'page' ? 'active' : ''} onClick={() => update('template', '{page}')}>{ui("ui.pageOnly")}</button><button type="button" className={preset === 'total' ? 'active' : ''} onClick={() => update('template', `{page}${separator}{total}`)}>{ui("ui.pageTotal")}</button><button type="button" className={preset === 'custom' ? 'active' : ''} onClick={() => { if (preset !== 'custom') update('template', ui("ui.pagePageOfTotal")) }}>{ui("ui.customTemplate")}</button></div>
@@ -137,7 +138,7 @@ export function PageNumberDialog({ initial, existingCount, pageCount, onCancel, 
 
 export function SaveAsRequiredDialog({ target, onCancel, onSaveAs }: { target: string; onCancel(): void; onSaveAs(): void }) {
   const fileName = target.split(/[\\/]/).at(-1) || ui("ui.currentPdf")
-  return <div className="modal-backdrop save-as-required-backdrop"><ScrollWindow className="modal save-as-required-dialog" role="dialog" aria-modal="true" aria-labelledby="save-as-required-title"><header className="save-as-required-heading"><div className="save-as-required-symbol" aria-hidden="true">!</div><div className="save-as-required-copy"><h2 id="save-as-required-title">{ui("ui.thisFileCannotBeSavedHere")}</h2><p><b>{fileName}</b> {ui("ui.theFileMayBeReadOnlyInUseByAnother")}</p></div></header><div className="save-as-required-note"><b>{ui("ui.yourChangesRemainInThisWindow")}</b><span>{ui("ui.saveToAnotherLocationTheOriginalFileWillNotBe")}</span></div><div className="modal-actions"><button type="button" onClick={onCancel}>{ui("ui.donTSaveYet")}</button><button type="button" className="primary" onClick={onSaveAs}>{ui("ui.chooseAnotherLocation")}</button></div></ScrollWindow></div>
+  return <div className="modal-backdrop save-as-required-backdrop"><ScrollWindow className="modal save-as-required-dialog" onDismiss={onCancel} role="dialog" aria-modal="true" aria-labelledby="save-as-required-title"><header className="save-as-required-heading"><div className="save-as-required-symbol" aria-hidden="true">!</div><div className="save-as-required-copy"><h2 id="save-as-required-title">{ui("ui.thisFileCannotBeSavedHere")}</h2><p><b>{fileName}</b> {ui("ui.theFileMayBeReadOnlyInUseByAnother")}</p></div></header><div className="save-as-required-note"><b>{ui("ui.yourChangesRemainInThisWindow")}</b><span>{ui("ui.saveToAnotherLocationTheOriginalFileWillNotBe")}</span></div><div className="modal-actions"><button type="button" onClick={onCancel}>{ui("ui.donTSaveYet")}</button><button type="button" className="primary" onClick={onSaveAs}>{ui("ui.chooseAnotherLocation")}</button></div></ScrollWindow></div>
 }
 
 export interface PdfPasswordDialogState {
@@ -164,7 +165,7 @@ export function PdfPasswordDialog({ state, onCancel, onSubmit }: { state: PdfPas
     setPassword('')
     onSubmit(value)
   }
-  return <div className="modal-backdrop password-backdrop"><ScrollWindow className="modal password-dialog" role="dialog" aria-modal="true" aria-labelledby="pdf-password-title">
+  return <div className="modal-backdrop password-backdrop"><ScrollWindow className="modal password-dialog" onDismiss={onCancel} role="dialog" aria-modal="true" aria-labelledby="pdf-password-title">
     <div className="password-heading"><span className="password-lock" aria-hidden="true"><LockIcon /></span><div><small>{ui("ui.protectedPdf")}</small><h2 id="pdf-password-title">{ui("ui.enterPassword")}</h2></div></div>
     <div className="password-file"><span>PDF</span><div><b>{state.fileName}</b><small>{ui("ui.theEncryptedDocumentWillOpenReadOnly")}</small></div></div>
     <p className={invalid ? 'password-message invalid' : 'password-message'}>{message}</p>
@@ -175,7 +176,7 @@ export function PdfPasswordDialog({ state, onCancel, onSubmit }: { state: PdfPas
 }
 
 export function SecureStorageNoticeDialog({ onCancel, onContinue }: { onCancel(): void; onContinue(): void }) {
-  return <div className="modal-backdrop secure-storage-backdrop"><ScrollWindow className="modal secure-storage-dialog" role="dialog" aria-modal="true" aria-labelledby="secure-storage-title">
+  return <div className="modal-backdrop secure-storage-backdrop"><ScrollWindow className="modal secure-storage-dialog" onDismiss={onCancel} role="dialog" aria-modal="true" aria-labelledby="secure-storage-title">
     <div className="secure-storage-heading"><span className="secure-storage-icon" aria-hidden="true"><LockIcon /></span><div><small>{ui("ui.encryptedPdf")}</small><h2 id="secure-storage-title">{ui("ui.useLocalSecureStorage")}</h2></div></div>
     <p>{ui("ui.thisDocumentIsPasswordProtectedContinuingLetsPdfuckTryThe")}</p>
     <div className="secure-storage-note"><b>{ui("ui.youMaySeeASystemSecurityPrompt")}</b><span>{ui("ui.thisIsANormalMacosKeychainOrWindowsCredentialPrompt")}</span></div>
@@ -188,7 +189,7 @@ export function PageDeleteDialog({ pageCount, currentPage, onCancel, onSubmit }:
   const replace = (pages: number[]) => setSelected(new Set(pages))
   const toggle = (page: number) => setSelected((current) => { const next = new Set(current); next.has(page) ? next.delete(page) : next.add(page); return next })
   const allSelected = selected.size === pageCount
-  return <div className="modal-backdrop"><ScrollWindow className="modal page-delete-dialog"><h2>{ui("ui.deletePages")}</h2><p>{ui("ui.choosePagesToDeleteAtLeastOnePageMustRemain")}</p>
+  return <div className="modal-backdrop"><ScrollWindow className="modal page-delete-dialog" onDismiss={onCancel} aria-labelledby="page-delete-dialog-title"><h2 id="page-delete-dialog-title">{ui("ui.deletePages")}</h2><p>{ui("ui.choosePagesToDeleteAtLeastOnePageMustRemain")}</p>
     <div className="page-delete-shortcuts"><button onClick={() => replace([currentPage])}>{ui("ui.currentPage")}</button><button onClick={() => replace(Array.from({ length: pageCount }, (_, index) => index).filter((index) => index % 2 === 0))}>{ui("ui.oddPages")}</button><button onClick={() => replace(Array.from({ length: pageCount }, (_, index) => index).filter((index) => index % 2 === 1))}>{ui("ui.evenPages")}</button><button onClick={() => replace([])}>{ui("ui.clear2")}</button></div>
     <div className="page-delete-grid">{Array.from({ length: pageCount }, (_, page) => <button key={page} className={selected.has(page) ? 'selected' : ''} onClick={() => toggle(page)} aria-pressed={selected.has(page)}><span>{page + 1}</span><small>{selected.has(page) ? ui("ui.remove") : ui("ui.keep")}</small></button>)}</div>
     <div className={`page-delete-summary${allSelected ? ' invalid' : ''}`}>{allSelected ? ui("ui.youCannotDeleteEveryPageLeaveAtLeastOnePage") : t('page.deleteSummary', { remove: selected.size, keep: pageCount - selected.size })}</div>
@@ -222,13 +223,15 @@ function normalizedPageRotation(value: number): number { return ((Math.round(val
 /** A storyboard workspace: final card order is the PDF order, selected cards are removed. */
 export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount, currentPage, readOnly = false, onNavigate, onCancel, onSubmit }: {
   data?: Uint8Array; sourceDocument?: PDFDocumentProxy; rangeSource?: PdfRangeSource; pageCount: number; currentPage: number; readOnly?: boolean
-  onNavigate?(page: number): void; onCancel(): void; onSubmit(pageOrder: number[], rotations: PageManagerRotations): void
+  onNavigate?(page: number): void; onCancel(): void; onSubmit(pageOrder: number[], rotations: PageManagerRotations, blanks: BlankPages): void
 }) {
-  useInterfaceLanguage()
+  const language = useInterfaceLanguage()
   const initialOrder = useMemo(() => Array.from({ length: pageCount }, (_, index) => index), [pageCount])
   const [order, setOrder] = useState(initialOrder)
   const [removed, setRemoved] = useState<Set<number>>(() => new Set<number>())
   const [rotations, setRotations] = useState<PageManagerRotations>({})
+  const [blanks, setBlanks] = useState<BlankPages>({})
+  const [zoom, setZoom] = useState(100)
   const [windowIndex, setWindowIndex] = useState(() => Math.floor(currentPage / PAGE_MANAGER_WINDOW_SIZE))
   const [jumpValue, setJumpValue] = useState('')
   const [removalRange, setRemovalRange] = useState('')
@@ -236,16 +239,27 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
   const [focusedPage, setFocusedPage] = useState(currentPage)
   const [dragVisual, setDragVisual] = useState<PageManagerDragVisual>()
   const galleryRef = useRef<HTMLDivElement>(null)
+  const revealPage = useRef<number>(undefined)
   const pointerDrag = useRef<{ pointerId: number; page: number; x: number; y: number; active: boolean; targetPage?: number; placement?: PageManagerDropPlacement } | undefined>(undefined)
   const windowCount = Math.max(1, Math.ceil(order.length / PAGE_MANAGER_WINDOW_SIZE))
   const visibleStart = Math.min(windowIndex, windowCount - 1) * PAGE_MANAGER_WINDOW_SIZE
   const visibleOrder = order.slice(visibleStart, visibleStart + PAGE_MANAGER_WINDOW_SIZE)
-  const { thumbnails, failed, retry } = usePrintThumbnails(data, visibleOrder, 360, 460, sourceDocument, rangeSource ? 1 : 2, rangeSource)
+  const { thumbnails, sizes, failed, retry } = usePrintThumbnails(data, visibleOrder.filter(page => page < pageCount), 360, 460, sourceDocument, rangeSource ? 1 : 2, rangeSource)
   const kept = order.filter((page) => !removed.has(page))
   const reordered = order.some((page, index) => page !== initialOrder[index])
   const orientationChanged = Object.values(rotations).some((rotation) => normalizedPageRotation(rotation) !== 0)
   const hasChanges = reordered || removed.size > 0 || orientationChanged
   const focusedPosition = Math.max(0, order.indexOf(focusedPage))
+  const sizeFor = (page: number) => {
+    const size = blanks[page] ?? sizes[page]
+    return size && normalizedPageRotation(rotations[page] || 0) % 180 ? { width: size.height, height: size.width } : size
+  }
+  const focusedSize = sizeFor(focusedPage)
+  const pageLabel = (page: number) => page >= pageCount ? t('page.managerBlankPage') : t('page.managerOriginalShort', { page: page + 1 })
+  const blankPreview = (page: number) => {
+    const size = sizeFor(page)
+    return size && <span className="page-manager-blank-paper" style={{ '--blank-ratio': size.width / size.height } as React.CSSProperties} aria-hidden="true" />
+  }
   const requestedMovePosition = Number(moveValue) - 1
   const validMovePosition = Number.isInteger(requestedMovePosition) && requestedMovePosition >= 0 && requestedMovePosition < order.length && requestedMovePosition !== focusedPosition
   const parsedRemovalRange = parsePageSelection(removalRange, pageCount)
@@ -254,12 +268,28 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
   useEffect(() => { setWindowIndex((current) => Math.min(current, windowCount - 1)) }, [windowCount])
   useEffect(() => { if (galleryRef.current) galleryRef.current.scrollTop = 0 }, [windowIndex])
   useEffect(() => {
+    if (revealPage.current === undefined) return
+    const card = galleryRef.current?.querySelector(`[data-page-manager-page="${revealPage.current}"]`)
+    card?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    revealPage.current = undefined
+  }, [order, windowIndex, zoom])
+  useEffect(() => {
     const cancelDrag = () => { pointerDrag.current = undefined; setDragVisual(undefined) }
     window.addEventListener('blur', cancelDrag)
     return () => window.removeEventListener('blur', cancelDrag)
   }, [])
 
   const focusPage = (page: number) => { setFocusedPage(page); setMoveValue('') }
+  const insertBlank = (placement: PageManagerDropPlacement) => {
+    if (!focusedSize || removed.has(focusedPage)) return
+    const id = pageCount + Object.keys(blanks).length
+    const position = focusedPosition + (placement === 'after' ? 1 : 0)
+    setBlanks(current => ({ ...current, [id]: focusedSize }))
+    setOrder(current => [...current.slice(0, position), id, ...current.slice(position)])
+    setWindowIndex(Math.floor(position / PAGE_MANAGER_WINDOW_SIZE))
+    revealPage.current = id
+    focusPage(id)
+  }
   const goToWindow = (nextWindow: number) => {
     const normalized = Math.max(0, Math.min(windowCount - 1, nextWindow))
     setWindowIndex(normalized)
@@ -321,6 +351,7 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
     setOrder(initialOrder)
     setRemoved(new Set())
     setRotations({})
+    setBlanks({})
     setWindowIndex(Math.floor(currentPage / PAGE_MANAGER_WINDOW_SIZE))
     focusPage(currentPage)
   }
@@ -341,7 +372,7 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
     const columns = galleryRef.current ? window.getComputedStyle(galleryRef.current).gridTemplateColumns.split(' ').filter(Boolean).length : 1
     const placement: PageManagerDropPlacement = columns <= 1
       ? clientY < rect.top + rect.height / 2 ? 'before' : 'after'
-      : clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+      : (clientX < rect.left + rect.width / 2) !== (language === 'ar') ? 'before' : 'after'
     return { targetPage, placement }
   }
   const beginPointerDrag = (event: React.PointerEvent<HTMLButtonElement>, page: number) => {
@@ -384,7 +415,7 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
     if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) return
     event.preventDefault()
     event.stopPropagation()
-    movePageBy(page, event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1)
+    movePageBy(page, event.key === 'ArrowUp' || event.key === (language === 'ar' ? 'ArrowRight' : 'ArrowLeft') ? -1 : 1)
   }
 
   return <div className="modal-backdrop page-manager-backdrop"><ScrollWindow className={`modal page-manager-dialog${readOnly ? ' read-only' : ''}`} role="dialog" aria-modal="true" aria-labelledby="page-manager-title">
@@ -411,13 +442,18 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
 
     <div className="page-manager-workspace">
       <section className="page-manager-storyboard" aria-labelledby={readOnly ? 'page-manager-title' : 'page-manager-storyboard-title'}>
-        <div className="page-manager-section-heading"><div>{!readOnly && <h3 id="page-manager-storyboard-title">{t('page.managerStoryboard')}</h3>}<p>{t('page.managerOnDemandHint', { count: PAGE_MANAGER_WINDOW_SIZE })}</p></div>{!readOnly && <span>{t('page.managerDragHint')}</span>}</div>
+        <div className="page-manager-section-heading"><div>{!readOnly && <h3 id="page-manager-storyboard-title">{t('page.managerStoryboard')}</h3>}<p>{t('page.managerOnDemandHint', { count: PAGE_MANAGER_WINDOW_SIZE })}</p></div>
+          <label className="page-manager-zoom"><span>{t('page.managerZoom')}</span><select value={zoom} onChange={event => {
+            if (visibleOrder.includes(focusedPage)) revealPage.current = focusedPage
+            setZoom(Number(event.target.value))
+          }}>{[50, 75, 100, 125, 150, 200].map(value => <option key={value} value={value}>{new Intl.NumberFormat(language, { style: 'percent' }).format(value / 100)}</option>)}</select></label>
+        </div>
         {!readOnly && <div className={`page-manager-bulk-remove${parsedRemovalRange.invalid.length ? ' invalid' : ''}`}>
           <label><span>{t('page.managerBatchRange')}</span><input value={removalRange} placeholder={ui('ui.forExample135810')} aria-label={t('page.managerBatchRange')} onChange={(event) => setRemovalRange(event.target.value)} onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Enter') markRemovalRange() }} /></label>
           <button type="button" disabled={!validRemovalRange} onClick={markRemovalRange}><PageManagerIcon name="trash" /><span>{t('page.managerMarkRange')}</span></button>
           <small>{parsedRemovalRange.invalid.length ? t('page.rangeInvalid', { value: parsedRemovalRange.invalid.join('、') }) : t('page.managerBatchRangeHint')}</small>
         </div>}
-        <div ref={galleryRef} className="page-manager-grid" aria-label={t('page.managerStoryboard')}>
+        <div ref={galleryRef} className="page-manager-grid" aria-label={t('page.managerStoryboard')} style={{ '--manager-zoom': zoom / 100 } as React.CSSProperties}>
           {visibleOrder.map((page, visibleIndex) => {
             const index = visibleStart + visibleIndex
             const isRemoved = removed.has(page)
@@ -428,10 +464,10 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
                 <button type="button" className="page-manager-drag-handle" title={t('page.managerDragHandle')} aria-label={t('page.managerDragHandle', { position: index + 1 })} onClick={() => focusPage(page)} onKeyDown={(event) => handleDragKey(event, page)} onPointerDown={(event) => beginPointerDrag(event, page)} onPointerMove={continuePointerDrag} onPointerUp={(event) => finishPointerDrag(event)} onPointerCancel={(event) => finishPointerDrag(event, false)} onLostPointerCapture={() => { if (pointerDrag.current?.page === page) { pointerDrag.current = undefined; setDragVisual(undefined) } }}><PageManagerIcon name="grip" /><span>{t('page.managerPosition', { position: index + 1 })}</span></button>
                 <button type="button" className="page-manager-remove-toggle" aria-pressed={isRemoved} title={isRemoved ? t('page.managerRestorePage') : t('page.managerRemovePage')} aria-label={isRemoved ? t('page.managerRestorePage') : t('page.managerRemovePage')} onClick={(event) => { event.stopPropagation(); toggleRemoved(page) }}>{isRemoved ? <PageManagerIcon name="restore" /> : <PageManagerIcon name="trash" />}</button>
               </div>}
-              <button type="button" className="page-manager-thumbnail" onClick={(event) => { event.stopPropagation(); focusPage(page); if (failed.has(page)) retry() }} aria-label={t(failed.has(page) ? 'pdf.retryPage' : 'page.preview', { page: page + 1 })}>
-                {thumbnails[page] ? <img className={rotation % 180 ? 'quarter-turn' : undefined} style={{ transform: `rotate(${rotation}deg)` }} draggable={false} src={thumbnails[page]} alt="" />
+              <button type="button" className="page-manager-thumbnail" onClick={(event) => { event.stopPropagation(); focusPage(page); if (failed.has(page)) retry() }} aria-label={blanks[page] ? pageLabel(page) : t(failed.has(page) ? 'pdf.retryPage' : 'page.preview', { page: page + 1 })}>
+                {blanks[page] ? blankPreview(page) : thumbnails[page] ? <img className={rotation % 180 ? 'quarter-turn' : undefined} style={{ transform: `rotate(${rotation}deg)`, '--preview-ratio': sizes[page]?.width / sizes[page]?.height || 1 } as React.CSSProperties} draggable={false} src={thumbnails[page]} alt="" />
                   : <span className="page-manager-thumbnail-loading">{!failed.has(page) && <i />}<small>{t(failed.has(page) ? 'pdf.retryPage' : 'page.managerGeneratingPreview')}</small></span>}
-                <span className="page-manager-original-badge">{t('page.managerOriginalShort', { page: page + 1 })}</span>
+                <span className="page-manager-original-badge">{pageLabel(page)}</span>
                 {page === currentPage && <span className="page-manager-current-badge">{t('page.managerCurrentBadge')}</span>}
                 {rotation !== 0 && <span className="page-manager-rotation-badge">{t('page.managerRotation', { degrees: rotation })}</span>}
                 {isRemoved && <span className="page-manager-removed-badge"><PageManagerIcon name="trash" />{t('page.managerMarkedForRemoval')}</span>}
@@ -443,13 +479,17 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
 
       <aside className="page-manager-inspector" aria-label={t('page.managerInspector')}>
         <header><div><small>{t('page.managerInspector')}</small><h3>{t('page.managerFocusedPage', { position: focusedPosition + 1 })}</h3></div>{focusedPage === currentPage && <span>{t('page.managerCurrentBadge')}</span>}</header>
+        {!readOnly && <section className="page-manager-insert" aria-label={t('page.managerBlankPage')}>
+          <button type="button" disabled={!focusedSize || removed.has(focusedPage)} onClick={() => insertBlank('before')}>{t('page.managerInsertBefore')}</button>
+          <button type="button" disabled={!focusedSize || removed.has(focusedPage)} onClick={() => insertBlank('after')}>{t('page.managerInsertAfter')}</button>
+        </section>}
         <div className={`page-manager-inspector-preview${removed.has(focusedPage) ? ' removed' : ''}`}>
-          {thumbnails[focusedPage] ? <img className={normalizedPageRotation(rotations[focusedPage] || 0) % 180 ? 'quarter-turn' : undefined} style={{ transform: `rotate(${normalizedPageRotation(rotations[focusedPage] || 0)}deg)` }} draggable={false} src={thumbnails[focusedPage]} alt={t('page.preview', { page: focusedPage + 1 })} />
+          {blanks[focusedPage] ? blankPreview(focusedPage) : thumbnails[focusedPage] ? <img className={normalizedPageRotation(rotations[focusedPage] || 0) % 180 ? 'quarter-turn' : undefined} style={{ transform: `rotate(${normalizedPageRotation(rotations[focusedPage] || 0)}deg)` }} draggable={false} src={thumbnails[focusedPage]} alt={t('page.preview', { page: focusedPage + 1 })} />
             : failed.has(focusedPage) ? <button type="button" onClick={retry}>{t('pdf.retryPage')}</button>
             : <span className="page-manager-thumbnail-loading"><i /><small>{t('page.managerGeneratingPreview')}</small></span>}
           {removed.has(focusedPage) && <b>{t('page.managerMarkedForRemoval')}</b>}
         </div>
-        <dl><div><dt>{t('page.managerFinalPosition')}</dt><dd>{focusedPosition + 1}</dd></div><div><dt>{t('page.managerOriginalPage')}</dt><dd>{focusedPage + 1}</dd></div></dl>
+        <dl><div><dt>{t('page.managerFinalPosition')}</dt><dd>{focusedPosition + 1}</dd></div>{!blanks[focusedPage] && <div><dt>{t('page.managerOriginalPage')}</dt><dd>{focusedPage + 1}</dd></div>}</dl>
         {!readOnly && <><section className="page-manager-orientation"><header><span>{t('page.managerOrientation')}</span><b>{t('page.managerRotation', { degrees: normalizedPageRotation(rotations[focusedPage] || 0) })}</b></header><div><button type="button" disabled={removed.has(focusedPage)} title={t('page.managerRotateLeft')} aria-label={t('page.managerRotateLeft')} onClick={() => rotatePage(focusedPage, -90)}><PageManagerIcon name="rotate-left" /><span>{t('page.managerRotateLeft')}</span></button><button type="button" disabled={removed.has(focusedPage)} title={t('page.managerFlip')} aria-label={t('page.managerFlip')} onClick={() => rotatePage(focusedPage, 180)}><PageManagerIcon name="flip" /><span>{t('page.managerFlip')}</span></button><button type="button" disabled={removed.has(focusedPage)} title={t('page.managerRotateRight')} aria-label={t('page.managerRotateRight')} onClick={() => rotatePage(focusedPage, 90)}><PageManagerIcon name="rotate-right" /><span>{t('page.managerRotateRight')}</span></button></div></section>
         <div className="page-manager-move-control"><label htmlFor="page-manager-position">{t('page.managerMoveTo')}</label><div><input id="page-manager-position" value={moveValue} inputMode="numeric" pattern="[0-9]*" placeholder={String(focusedPosition + 1)} onChange={(event) => setMoveValue(event.target.value.replace(/\D/g, ''))} onKeyDown={(event) => { if (event.key === 'Enter') moveFocusedToPosition() }} /><button type="button" disabled={!validMovePosition} onClick={moveFocusedToPosition}>{t('page.managerMoveAction')}</button></div><small>{t('page.managerMoveHint', { count: pageCount })}</small></div>
         <button type="button" className={`page-manager-inspector-remove${removed.has(focusedPage) ? ' restore' : ''}`} onClick={() => toggleRemoved(focusedPage)}>{removed.has(focusedPage) ? <PageManagerIcon name="restore" /> : <PageManagerIcon name="trash" />}<span>{removed.has(focusedPage) ? t('page.managerRestorePage') : t('page.managerRemovePage')}</span></button>
@@ -457,12 +497,12 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
       </aside>
     </div>
 
-    {dragVisual && <div className="page-manager-drag-preview" style={{ left: dragVisual.x, top: dragVisual.y }}><PageManagerIcon name="grip" /><span>{t('page.managerDraggingPage', { page: dragVisual.page + 1 })}</span></div>}
+    {dragVisual && <div className="page-manager-drag-preview" style={{ left: dragVisual.x, top: dragVisual.y }}><PageManagerIcon name="grip" /><span>{blanks[dragVisual.page] ? pageLabel(dragVisual.page) : t('page.managerDraggingPage', { page: dragVisual.page + 1 })}</span></div>}
     <footer className="page-manager-footer">
       {!readOnly && <div className={`page-manager-summary${kept.length ? hasChanges ? ' changed' : '' : ' invalid'}`}><span aria-hidden="true" /><div><b>{!kept.length ? t('page.managerInvalid') : hasChanges ? t('page.managerSummaryChanged', { keep: kept.length, remove: removed.size }) : t('page.managerSummaryClean')}</b><small>{!kept.length ? t('page.managerInvalidHint') : hasChanges ? t('page.managerReordered') : t('page.managerReady')}</small></div></div>}
       <div className="page-manager-footer-actions"><button type="button" onClick={onCancel}>{t(readOnly ? 'ui.close' : 'page.managerCancel')}</button>
         {readOnly ? <button type="button" className="primary" onClick={() => onNavigate?.(focusedPage)}>{t('pdf.openStoryboardPage')}</button>
-          : <button type="button" className="primary" disabled={!kept.length} onClick={() => onSubmit(kept, Object.fromEntries(Object.entries(rotations).filter(([page, rotation]) => kept.includes(Number(page)) && normalizedPageRotation(rotation) !== 0)))}>{t('page.managerApply')}</button>}</div>
+          : <button type="button" className="primary" disabled={!kept.length} onClick={() => onSubmit(kept, Object.fromEntries(kept.filter(page => rotations[page]).map(page => [page, rotations[page]])), Object.fromEntries(kept.filter(page => blanks[page]).map(page => [page, blanks[page]])))}>{t('page.managerApply')}</button>}</div>
     </footer>
   </ScrollWindow></div>
 }
@@ -484,8 +524,8 @@ export function PageSelectionDialog({ purpose: _purpose, pageCount, currentPage,
   const title = ui("ui.selectPagesToExport")
   const action = t('page.export')
   const valid = selected.size > 0 && invalid.length === 0
-  return <div className="modal-backdrop"><ScrollWindow className="modal page-selection-dialog">
-    <div className="page-selection-heading"><span className="page-selection-icon export" aria-hidden="true">⇩</span><div><h2>{title}</h2><p>{ui("ui.clickPagesDirectlyOrEnterNonContiguousPageNumbersAnd")}</p></div></div>
+  return <div className="modal-backdrop"><ScrollWindow className="modal page-selection-dialog" onDismiss={onCancel} aria-labelledby="page-selection-dialog-title">
+    <div className="page-selection-heading"><span className="page-selection-icon export" aria-hidden="true">⇩</span><div><h2 id="page-selection-dialog-title">{title}</h2><p>{ui("ui.clickPagesDirectlyOrEnterNonContiguousPageNumbersAnd")}</p></div></div>
     <label className={`page-range-input${invalid.length ? ' invalid' : ''}`}><span>{ui("ui.pageRange")}</span><div><input autoFocus value={manual} placeholder={ui("ui.forExample135810")} onChange={(event) => changeManual(event.target.value)} onBlur={() => { if (!invalid.length) setManual(compactPageSelection([...selected])) }} onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Enter' && valid) onSubmit([...selected].sort((a, b) => a - b)) }} /><small>{invalid.length ? t('page.rangeInvalid', { value: invalid.join('、') }) : ui("ui.commasSpacesAndHyphensAreSupportedPagesNeedNotBe")}</small></div></label>
     <div className="page-selection-shortcuts"><button className={isAll ? 'active' : ''} onClick={() => replace(allPages)}>{ui("ui.all")}</button><button className={selected.size === 1 && selected.has(currentPage) ? 'active' : ''} onClick={() => replace([currentPage])}>{ui("ui.currentPage")}</button><button onClick={() => replace(allPages.filter((page) => page % 2 === 0))}>{ui("ui.oddPages")}</button><button onClick={() => replace(allPages.filter((page) => page % 2 === 1))}>{ui("ui.evenPages")}</button><button onClick={() => replace(allPages.filter((page) => !selected.has(page)))}>{ui("ui.invert")}</button><button onClick={() => replace([])}>{ui("ui.clear2")}</button></div>
     <div className="page-selection-grid">{allPages.map((page) => <button key={page} className={selected.has(page) ? 'selected' : ''} onClick={() => toggle(page)} aria-pressed={selected.has(page)}><span>{page + 1}</span><small>{page === currentPage ? ui("ui.currentPage") : selected.has(page) ? ui("ui.selected2") : ui("ui.notSelected")}</small></button>)}</div>
@@ -817,7 +857,7 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
 
 export function UpdateDialog({ update, onLater, onSkip, onDownload }: { update: UpdateCheckResult & { status: 'available' }; onLater(): void; onSkip(): void; onDownload(): void }) {
   useInterfaceLanguage()
-  return <div className="modal-backdrop update-backdrop"><ScrollWindow className="modal update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-title">
+  return <div className="modal-backdrop update-backdrop"><ScrollWindow className="modal update-dialog" onDismiss={onLater} role="dialog" aria-modal="true" aria-labelledby="update-title">
     <header className="update-heading"><div className="update-symbol" aria-hidden="true"><span>↑</span></div>
     <div className="update-copy"><h2 id="update-title">{t('update.availableTitle', { version: update.latestVersion || '' })}</h2><p>{t('update.description', { current: update.currentVersion })}</p></div></header>
     <div className="update-version"><span>{t('update.current', { version: update.currentVersion })}</span><i>→</i><span>{t('update.latest', { version: update.latestVersion || '' })}</span></div>
@@ -839,7 +879,7 @@ export function OpenPdfDialog({ recent, onCancel, onOpen, onBrowse, onClear }: {
     const locale = { zh: 'zh-CN', en: 'en-US', ja: 'ja-JP', ru: 'ru-RU', es: 'es-ES', fr: 'fr-FR', de: 'de-DE', pt: 'pt-BR', ko: 'ko-KR', ar: 'ar-SA' }[language]
     return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   }
-  return <div className="modal-backdrop"><ScrollWindow className="modal open-pdf-dialog" role="dialog" aria-modal="true" aria-labelledby="open-pdf-title"><h2 id="open-pdf-title">{ui('md.open')}</h2><div className="open-pdf-recent-heading"><span>{ui('ui.recentFiles')}</span>{recent.length > 0 && <button type="button" onClick={onClear}>{ui('ui.clearRecentFiles')}</button>}</div><div className="open-pdf-recent recent-list">{recent.length ? recent.map((item) => <button key={item.path} type="button" className="recent-item open-pdf-recent-item" title={item.path} onClick={() => onOpen(item.path)}><span className="recent-pdf-icon">{item.path.toLowerCase().endsWith(".md") ? "MD" : item.path.toLowerCase().endsWith(".txt") ? "TXT" : "PDF"}</span><span className="recent-copy"><b>{item.name}</b><small>{item.path}</small></span><time>{recentTime(item.lastOpened)}</time><i>›</i></button>) : <div className="recent-empty open-pdf-empty"><span>⌁</span><b>{ui("ui.noRecentlyOpenedPdfsYet")}</b></div>}</div><div className="modal-actions"><button type="button" onClick={onCancel}>{ui("ui.cancel")}</button><button type="button" className="primary" onClick={onBrowse}>{ui('md.choose')}</button></div></ScrollWindow></div>
+  return <div className="modal-backdrop"><ScrollWindow className="modal open-pdf-dialog" onDismiss={onCancel} role="dialog" aria-modal="true" aria-labelledby="open-pdf-title"><h2 id="open-pdf-title">{ui('md.open')}</h2><div className="open-pdf-recent-heading"><span>{ui('ui.recentFiles')}</span>{recent.length > 0 && <button type="button" onClick={onClear}>{ui('ui.clearRecentFiles')}</button>}</div><div className="open-pdf-recent recent-list">{recent.length ? recent.map((item) => <button key={item.path} type="button" className="recent-item open-pdf-recent-item" title={item.path} onClick={() => onOpen(item.path)}><span className="recent-pdf-icon">{item.path.toLowerCase().endsWith(".md") ? "MD" : item.path.toLowerCase().endsWith(".txt") ? "TXT" : "PDF"}</span><span className="recent-copy"><b>{item.name}</b><small>{item.path}</small></span><time>{recentTime(item.lastOpened)}</time><i>›</i></button>) : <div className="recent-empty open-pdf-empty"><span>⌁</span><b>{ui("ui.noRecentlyOpenedPdfsYet")}</b></div>}</div><div className="modal-actions"><button type="button" onClick={onCancel}>{ui("ui.cancel")}</button><button type="button" className="primary" onClick={onBrowse}>{ui('md.choose')}</button></div></ScrollWindow></div>
 }
 
 export type MergeInsertion = { position: 'start' | 'end' | 'before' | 'after'; page?: number }
@@ -867,7 +907,7 @@ export function MergeFilesDialog({ files, pageCount, creating, onCancel, onSubmi
           : ui("ui.filesWillBeInsertedAfterPagePage").replace('{page}', String(target))
         : ui("ui.enterAValidTargetPageNumber")
   const submit = () => onSubmit({ files: ordered, insertion: creating ? undefined : { position, page: position === 'before' || position === 'after' ? target : undefined } })
-  return <div className="modal-backdrop"><ScrollWindow className="modal merge-files-dialog" role="dialog" aria-modal="true" aria-labelledby="merge-files-title"><div className="merge-files-heading"><span aria-hidden="true">+</span><div><h2 id="merge-files-title">{ui("ui.mergePdfFromFiles")}</h2><p>{creating ? ui("ui.arrangeImportedFilesThenCreateANewMergedPdf") : ui("ui.chooseTheInsertionPointFirstThenArrangeImportedFiles")}</p></div></div>
+  return <div className="modal-backdrop"><ScrollWindow className="modal merge-files-dialog" onDismiss={onCancel} role="dialog" aria-modal="true" aria-labelledby="merge-files-title"><div className="merge-files-heading"><span aria-hidden="true">+</span><div><h2 id="merge-files-title">{ui("ui.mergePdfFromFiles")}</h2><p>{creating ? ui("ui.arrangeImportedFilesThenCreateANewMergedPdf") : ui("ui.chooseTheInsertionPointFirstThenArrangeImportedFiles")}</p></div></div>
     {!creating && <section className="merge-placement"><div><b>{ui("ui.insertionPoint")}</b><small>{ui("ui.countPages").replace('{count}', String(pageCount))}</small></div><div className="merge-placement-options" role="radiogroup" aria-label={ui("ui.insertionPoint")}><button type="button" role="radio" aria-checked={position === 'start'} className={position === 'start' ? 'active' : ''} onClick={() => setPosition('start')}>{ui("ui.beginningOfDocument")}</button><button type="button" role="radio" aria-checked={position === 'end'} className={position === 'end' ? 'active' : ''} onClick={() => setPosition('end')}>{ui("ui.endOfDocument")}</button><button type="button" role="radio" aria-checked={position === 'before'} className={position === 'before' ? 'active' : ''} onClick={() => setPosition('before')}>{ui("ui.beforeAPage")}</button><button type="button" role="radio" aria-checked={position === 'after'} className={position === 'after' ? 'active' : ''} onClick={() => setPosition('after')}>{ui("ui.afterAPage")}</button></div>{(position === 'before' || position === 'after') && <label className={`merge-target-page${targetValid ? '' : ' invalid'}`}><span>{ui("ui.targetPage")}</span><div className="merge-target-page-field"><div className="merge-page-input"><input autoFocus aria-label={ui("ui.targetPage")} type="text" inputMode="numeric" pattern="[0-9]*" value={targetPage} onChange={(event) => setTargetPage(event.target.value.replace(/\D/g, ''))} /><i>{ui("ui.page")}</i></div><b>{position === 'before' ? ui("ui.insertBeforeThisPage") : ui("ui.insertAfterThisPage")}</b></div><small>{targetValid ? ui("ui.enterANumberFrom1ToCount").replace('{count}', String(pageCount)) : ui("ui.enterAPageNumberFrom1ToCount").replace('{count}', String(pageCount))}</small></label>}</section>}
     <section className="merge-source-order"><div className="merge-section-heading"><div><b>{ui("ui.importedFileOrder")}</b><small>{ui("ui.dragCardsOrUseTheArrowButtonsPagesWithinEach")}</small></div><span>{ui("ui.countFiles").replace('{count}', String(ordered.length))}</span></div><div className="merge-source-list">{ordered.map((file, index) => <article key={`${file.name}-${index}`} className="merge-source-item" draggable onDragStart={(event) => { setDraggedIndex(index); event.dataTransfer.effectAllowed = 'move' }} onDragEnd={() => setDraggedIndex(undefined)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (draggedIndex !== undefined) move(draggedIndex, index); setDraggedIndex(undefined) }}><span className="merge-source-grip" aria-hidden="true">⠿</span><span className="merge-source-number">{index + 1}</span><div><b title={file.name}>{file.name}</b><small>{(file.sourceFormat || file.format).toUpperCase()} · {ui("ui.keepTheSourcePageOrder")}</small></div><div className="merge-source-actions"><button type="button" disabled={index === 0} aria-label={ui("ui.moveFileUp")} title={ui("ui.moveFileUp")} onClick={() => move(index, index - 1)}>↑</button><button type="button" disabled={index === ordered.length - 1} aria-label={ui("ui.moveFileDown")} title={ui("ui.moveFileDown")} onClick={() => move(index, index + 1)}>↓</button></div></article>)}</div></section>
     <div className={`merge-outcome${valid ? '' : ' invalid'}`}><b>{placementSummary}</b><span>{ui("ui.afterConfirmationFilesWillBeInsertedTogetherInTheOrder")}</span></div><div className="modal-actions"><button type="button" onClick={onCancel}>{ui("ui.cancel")}</button><button type="button" className="primary" disabled={!valid} onClick={submit}>{creating ? ui("ui.createMergedPdf") : ui("ui.confirmMerge")}</button></div></ScrollWindow></div>
@@ -919,7 +959,7 @@ export function WatermarkDialog({ data, currentPage, initial, existingCount, pag
 
 export function ConfirmDialog({ message, title, confirmLabel, destructive = false, onCancel, onConfirm }: { message: string; title?: string; confirmLabel?: string; destructive?: boolean; onCancel(): void; onConfirm(): void }) {
   const cancelRef = useDeferredFocus<HTMLButtonElement>()
-  return <div className={`modal-backdrop${destructive ? ' unsaved-close-backdrop' : ''}`}><ScrollWindow className={`modal${destructive ? ' unsaved-close-dialog' : ''}`} role="alertdialog" aria-modal="true" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message"><h2 id="confirm-dialog-title">{title || (destructive ? ui("ui.unsavedChanges") : ui("ui.pleaseConfirm"))}</h2><p id="confirm-dialog-message">{message}</p><div className="modal-actions"><button ref={cancelRef} type="button" className={destructive ? 'unsaved-close-cancel' : undefined} onClick={onCancel}>{ui("ui.cancel")}</button><button type="button" className={destructive ? 'unsaved-close-confirm' : 'primary'} onClick={onConfirm}>{confirmLabel || (destructive ? ui("ui.closeAnyway") : ui("ui.confirm"))}</button></div></ScrollWindow></div>
+  return <div className={`modal-backdrop${destructive ? ' unsaved-close-backdrop' : ''}`}><ScrollWindow className={`modal${destructive ? ' unsaved-close-dialog' : ''}`} role={destructive ? 'alertdialog' : 'dialog'} onDismiss={destructive ? undefined : onCancel} aria-modal="true" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message"><h2 id="confirm-dialog-title">{title || (destructive ? ui("ui.unsavedChanges") : ui("ui.pleaseConfirm"))}</h2><p id="confirm-dialog-message">{message}</p><div className="modal-actions"><button ref={cancelRef} type="button" className={destructive ? 'unsaved-close-cancel' : undefined} onClick={onCancel}>{ui("ui.cancel")}</button><button type="button" className={destructive ? 'unsaved-close-confirm' : 'primary'} onClick={onConfirm}>{confirmLabel || (destructive ? ui("ui.closeAnyway") : ui("ui.confirm"))}</button></div></ScrollWindow></div>
 }
 
 export type UnsavedCloseDecision = 'cancel' | 'save' | 'discard'

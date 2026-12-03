@@ -4,7 +4,9 @@ import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { PDF_EDIT_SLICE_MAX_BYTES, type LargePdfBookmark, type LargePdfOutput } from '../shared/contracts'
+import { PDFDocument } from 'pdf-lib'
+import { PDF_EDIT_SLICE_MAX_BYTES, type LargePdfBookmark, type PageArrangement } from '../shared/contracts'
+import { validPageArrangement } from '../shared/page-arrangement'
 import type { StagedPdfPage } from './pdf-range-files'
 import { convertPdfFileToEps } from './eps-export'
 
@@ -143,7 +145,7 @@ async function updateOutlines(command: string, folder: string, input: string, ou
 }
 
 export async function writeLargeOutput(command: string, input: string, target: string,
-  request: Pick<LargePdfOutput, 'pages' | 'rotations'> & { bookmarks?: LargePdfBookmark[] },
+  request: PageArrangement & { bookmarks?: LargePdfBookmark[] },
   confirmSource: () => Promise<unknown>, edits: ReadonlyMap<number, StagedPdfPage> = new Map(),
   replace?: (output: string, target: string) => Promise<void>): Promise<void> {
   const count = await largePdfPageCount(command, input)
@@ -154,7 +156,17 @@ export async function writeLargeOutput(command: string, input: string, target: s
     const output = join(folder, 'output.pdf')
     const options: string[] = []
     if (request.pages || edits.size) {
-      const order = request.pages ? largePageNumbers(request.pages, count) : Array.from({ length: count }, (_, index) => index)
+      const order = request.pages ?? Array.from({ length: count }, (_, index) => index)
+      const blanks = request.blanks ?? {}
+      if (!validPageArrangement(order, count, blanks)) throw new Error('pdf.largeInvalidPages')
+      const blankIds = order.filter(page => page >= count)
+      const blankPositions = new Map(blankIds.map((page, index) => [page, index + 1]))
+      const blankFile = join(folder, 'blank-pages.pdf')
+      if (blankIds.length) {
+        const document = await PDFDocument.create()
+        for (const id of blankIds) document.addPage([blanks[id].width, blanks[id].height])
+        await writeFile(blankFile, await document.save())
+      }
       const selections: string[] = []
       let originalPages: number[] = []
       const flushPages = () => {
@@ -164,7 +176,10 @@ export async function writeLargeOutput(command: string, input: string, target: s
       }
       order.forEach((page, index) => {
         const edit = edits.get(page)
-        if (edit && !edit.overlay) {
+        if (page >= count) {
+          flushPages()
+          selections.push(blankFile, String(blankPositions.get(page)))
+        } else if (edit && !edit.overlay) {
           flushPages()
           selections.push(edit.path, '1')
         } else {

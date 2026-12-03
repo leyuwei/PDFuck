@@ -19,7 +19,8 @@ import { DEFAULT_ANNOTATION_COLOR, normalizeHexColor } from './annotation-style'
 import { rotatedImageBounds } from './image-geometry'
 import { DEFAULT_PAGE_NUMBER_SETTINGS, formatPageNumber, pageNumberRect, validatePageNumberTemplate } from './page-numbers'
 import { DEFAULT_WATERMARK_SETTINGS, normalizeWatermarkSettings, validateWatermarkSettings, watermarkTiles } from './watermarks'
-import type { PdfImportFile } from '../../../shared/contracts'
+import type { BlankPages, PdfImportFile } from '../../../shared/contracts'
+import { validPageArrangement } from '../../../shared/page-arrangement'
 import { normalizeAnnotationAuthor } from './annotation-author'
 import { appendPdfBookmarks, deletePdfBookmark, readPdfBookmarks, remapPdfBookmarks, renamePdfBookmark, replacePdfBookmarks } from './pdf-bookmarks'
 import { translateMessage, type TranslationKey } from '../../../shared/i18n-catalogue'
@@ -607,22 +608,24 @@ export class PdfDocumentModel {
   }
 
   /** Keep and arrange the supplied original page indices in a single undoable edit. */
-  async arrangePages(pageIndices: number[], rotations: Record<number, number> = {}): Promise<void> {
+  async arrangePages(pageIndices: number[], rotations: Record<number, number> = {}, blanks: BlankPages = {}): Promise<void> {
+    const originalCount = this.pageCount
     const rotationEntries = Object.entries(rotations).map(([page, rotation]) => [Number(page), rotation] as const)
-    if (!pageIndices.length || new Set(pageIndices).size !== pageIndices.length || pageIndices.some((page) => page < 0 || page >= this.pageCount)) throw new Error('页面排序无效。')
-    if (rotationEntries.some(([page, rotation]) => !Number.isInteger(page) || page < 0 || page >= this.pageCount || !Number.isFinite(rotation) || rotation % 90 !== 0)) throw new Error('页面旋转设置无效。')
+    if (!validPageArrangement(pageIndices, originalCount, blanks)) throw new Error('页面排序无效。')
+    if (rotationEntries.some(([page, rotation]) => !validPageArrangement([page], originalCount, blanks) || !Number.isFinite(rotation) || rotation % 90 !== 0)) throw new Error('页面旋转设置无效。')
     const rotationFor = (page: number) => ((rotations[page] || 0) % 360 + 360) % 360
     const hasRotations = pageIndices.some((page) => rotationFor(page) !== 0)
     if (!hasRotations && pageIndices.length === this.pageCount && pageIndices.every((page, index) => page === index)) return
     const bookmarks = this.bookmarks()
     const reordered = await PDFDocument.create()
-    const pages = await reordered.copyPages(this.document, pageIndices)
-    pages.forEach(page => reordered.addPage(page))
-    if (bookmarks.length) replacePdfBookmarks(reordered, remapPdfBookmarks(bookmarks, pageIndices))
-    pages.forEach((page, index) => {
-      const rotation = rotationFor(pageIndices[index])
+    const pages = await reordered.copyPages(this.document, pageIndices.filter(page => page < originalCount))
+    let copied = 0
+    for (const id of pageIndices) {
+      const page = id < originalCount ? reordered.addPage(pages[copied++]) : reordered.addPage([blanks[id].width, blanks[id].height])
+      const rotation = rotationFor(id)
       if (rotation) page.setRotation(degrees((page.getRotation().angle + rotation) % 360))
-    })
+    }
+    if (bookmarks.length) replacePdfBookmarks(reordered, remapPdfBookmarks(bookmarks, pageIndices))
     this.document = reordered
     await this.commit()
     this.document = await PDFDocument.load(this.currentBytes, { updateMetadata: false })

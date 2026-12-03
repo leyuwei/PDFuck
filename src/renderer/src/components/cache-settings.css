@@ -59,7 +59,7 @@
 .tool-panel-action.document-memo-launch[data-window-state="open"] { border-color: var(--theme-accent); }
 .modal.cache-settings.scroll-window { width: min(640px, calc(100vw - 28px)); max-height: min(560px, var(--floating-max-height, calc(100dvh - 132px))); padding: 0; color: var(--utility-ink); background: var(--utility-surface); }
 .modal.cache-settings > .window-scroll-body { padding: 0 16px 14px; }
-.cache-summary { display: grid; gap: 6px; padding: 13px 0 4px; color: var(--utility-muted); }
+.cache-summary { display: grid; gap: 6px; padding: 0 0 4px; color: var(--utility-muted); }
 .cache-summary p { margin: 0; }
 .cache-summary strong { color: var(--utility-ink); }
 .app-shell .cache-settings .cache-group h3 { margin: 15px 0 5px; font-size: var(--ui-font-body); }
@@ -73,6 +73,8 @@
 .cache-item-copy { display: grid; gap: 2px; overflow-wrap: anywhere; }
 .cache-item-copy small, .cache-size { color: var(--utility-muted); font-size: var(--ui-font-small); }
 .cache-size { white-space: nowrap; }
-.cache-footer { padding: 10px 16px; border-top: 1px solid var(--utility-border); }
+.cache-footer { padding: var(--floating-content-inset); border-top: 1px solid var(--utility-border); }
 .cache-footer > div:first-child { font-size: var(--ui-font-small); color: var(--utility-muted); }
 .cache-footer .modal-actions { margin-top: 6px; flex-wrap: wrap; }
+.app-shell .cache-settings button,
+.app-shell .cache-settings-launch .tool-button-copy strong { font-weight: 400; }

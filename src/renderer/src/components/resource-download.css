@@ -8,7 +8,7 @@
 .modal.resource-download-dialog h2 { margin: 0; font-size: var(--ui-font-title); line-height: 1.35; overflow-wrap: anywhere; }
 .resource-download-dialog > header span { display: block; margin-top: 3px; color: #667690; font-size: var(--ui-font-small); }
 .resource-download-dialog > header > button { width: 30px; min-height: 30px; padding: 0; flex: none; border: 0; background: transparent; font-size: var(--ui-font-title); }
-.resource-download-body { min-height: 0; padding: 16px 20px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; font-size: var(--ui-font-body); }
+.resource-download-body { min-height: 0; padding: var(--floating-content-inset); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; font-size: var(--ui-font-body); }
 .resource-download-body > p:first-child { margin: 0 0 14px; line-height: 1.6; color: #475a76; }
 .resource-progress-card { padding: 14px; border: 1px solid var(--theme-accent-border); border-radius: 13px; background: var(--theme-accent-faint); }
 .resource-phase, .resource-transfer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -37,7 +37,7 @@
 .resource-proxy-fields > p { font-size: var(--ui-font-small); line-height: 1.5; color: #697a93; }
 .resource-proxy-fields > span { padding-inline-start: 10px; font-size: var(--ui-font-small); color: #2e7b68; }
 .resource-download-error { padding: 10px 12px; border-radius: 9px; background: #fff1f1; color: #ac3448; line-height: 1.5; overflow-wrap: anywhere; }
-.resource-download-dialog > footer { margin: 0; flex: none; padding: 12px 20px; border-top: 1px solid #e3e9f2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; background: #fafbfe; }
+.resource-download-dialog > footer { margin: 0; flex: none; padding: var(--floating-content-inset); border-top: 1px solid #e3e9f2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; background: #fafbfe; }
 .resource-download-dialog > footer button { max-width: 100%; overflow-wrap: anywhere; }
 .resource-download-dialog :is(button,input,select,summary):focus-visible { outline: 2px solid var(--theme-accent,#5575de); outline-offset: 2px; }
 .theme-dark .resource-download-dialog { background: #1e2a3e; border-color: #465974; color: #e7edf7; }

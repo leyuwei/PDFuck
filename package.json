@@ -1,6 +1,6 @@
 {
   "name": "pdfuck",
-  "version": "2.2.7",
+  "version": "2.3.0",
   "description": "支持 PDF、Markdown 与 TXT 的跨平台写作、阅读、编辑、批注与 AI 文档工具",
   "main": "out/main/index.js",
   "author": "github@leyuwei",
@@ -247,8 +247,10 @@
       ],
       "category": "public.app-category.productivity",
       "icon": "resources/icon.icns",
+      "entitlements": "resources/entitlements.mac.plist",
       "artifactName": "PDFuck-${version}-macOS.${ext}",
       "extendInfo": {
+        "NSAppleEventsUsageDescription": "PDFuck uses your installed office app to convert Word or PowerPoint files to PDF. PDFuck 使用已安装的办公应用将 Word 或 PowerPoint 文件转换为 PDF。",
         "CFBundleDocumentTypes": [
           {
             "CFBundleTypeName": "PDF Document",

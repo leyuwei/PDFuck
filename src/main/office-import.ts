@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { extname, join, parse, posix, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -64,6 +64,8 @@ export function libreOfficeCandidates(options: Pick<OfficeConversionOptions, 'pl
   if (options.platform === 'darwin') return unique([
     ...bundled,
     ...fromPath,
+    '/opt/homebrew/bin/soffice',
+    '/usr/local/bin/soffice',
     '/Applications/LibreOffice.app/Contents/MacOS/soffice',
     posix.join(options.homePath, 'Applications', 'LibreOffice.app', 'Contents', 'MacOS', 'soffice')
   ])
@@ -114,28 +116,36 @@ export function windowsOfficeScript(kind: OfficeImportKind): string {
   ].join('\n')
 }
 
-export function macOfficeScript(kind: OfficeImportKind): string {
-  if (kind === 'word') return [
-    'on run argv',
-    '  set inputPath to item 1 of argv',
-    '  set outputPath to item 2 of argv',
-    '  tell application "Microsoft Word"',
-    '    set visible to false',
-    '    open POSIX file inputPath',
-    '    set openedDocument to active document',
-    '    save as openedDocument file name outputPath file format format PDF',
-    '    close openedDocument saving no',
-    '  end tell',
-    'end run'
-  ].join('\n')
+export function macOfficeScript(kind: OfficeImportKind, iwork = false): string {
+  const application = iwork ? kind === 'word' ? 'Pages' : 'Keynote' : kind === 'word' ? 'Microsoft Word' : 'Microsoft PowerPoint'
+  const save = iwork ? 'export openedDocument to outputFile as PDF'
+    : kind === 'word' ? 'save as openedDocument file name (outputFile as text) file format format PDF'
+    : 'save openedDocument in outputFile as save as PDF'
+  const open = iwork ? 'open inputFile' : kind === 'word' ? 'open file name (inputFile as text) read only true' : 'open inputFile'
+  const collection = kind === 'word' ? 'documents' : 'presentations'
+  const close = kind === 'powerpoint' && !iwork ? 'close openedDocument' : 'close openedDocument saving no'
   return [
     'on run argv',
-    '  set inputPath to item 1 of argv',
-    '  set outputPath to item 2 of argv',
-    '  tell application "Microsoft PowerPoint"',
-    '    open POSIX file inputPath',
-    '    save active presentation in outputPath as save as PDF',
-    '    close active presentation',
+    '  set inputFile to (POSIX file (item 1 of argv)) as alias',
+    '  set outputFile to POSIX file (item 2 of argv)',
+    '  set stagedFileName to item 3 of argv',
+    '  set stagedStem to item 4 of argv',
+    `  tell application "${application}"`,
+    iwork ? `    set openedDocument to ${open}` : `    ${open}`,
+    ...(iwork ? [] : [
+      `    set matches to every ${collection} whose name is stagedFileName or name is stagedStem`,
+      '    if (count of matches) is not 1 then error "Could not identify the staged document"',
+      '    set openedDocument to item 1 of matches'
+    ]),
+    '    try',
+    `      ${save}`,
+    '    on error messageText number errorNumber',
+    '      try',
+    `        ${close}`,
+    '      end try',
+    '      error messageText number errorNumber',
+    '    end try',
+    `    ${close}`,
     '  end tell',
     'end run'
   ].join('\n')
@@ -186,12 +196,25 @@ export async function convertOfficeDocument(source: string, options: OfficeConve
         } catch { /* Report one localized conversion error after every route. */ }
       }
     } else if (options.platform === 'darwin' && exists('/usr/bin/osascript')) {
-      attempted = true
-      try {
-        await options.execute('/usr/bin/osascript', ['-e', macOfficeScript(kind), source, output], commandOptions)
-        const data = await convertedPdf(temporary, output)
-        if (data) return data
-      } catch { /* The app may be absent or macOS automation permission denied. */ }
+      const applications = kind === 'word' ? ['Microsoft Word', 'Pages'] : ['Microsoft PowerPoint', 'Keynote']
+      const folders = ['/Applications', posix.join(options.homePath, 'Applications')]
+      const directory = await realpath(temporary)
+      const stagedStem = parse(directory).name
+      const stagedName = `${stagedStem}.${format}`
+      const stagedInput = join(directory, stagedName)
+      const stagedOutput = join(directory, 'converted.pdf')
+      for (const [index, application] of applications.entries()) {
+        if (!folders.some(folder => exists(posix.join(folder, `${application}.app`)))) continue
+        attempted = true
+        try {
+          // Automation opens a private copy, leaving already opened user documents alone.
+          await copyFile(source, stagedInput)
+          await options.execute('/usr/bin/osascript', ['-e', macOfficeScript(kind, index === 1), stagedInput, stagedOutput, stagedName, stagedStem], commandOptions)
+          const data = await convertedPdf(directory, stagedOutput)
+          if (data) return data
+        } catch { /* Try the other available application. */ }
+        await rm(stagedOutput, { force: true })
+      }
     }
     throw new OfficeImportError(attempted ? 'conversion-failed' : 'converter-unavailable')
   } finally {

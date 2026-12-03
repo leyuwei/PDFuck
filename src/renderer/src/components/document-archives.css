@@ -6,7 +6,7 @@
 .document-archives-popover > header { display: flex; align-items: center; gap: 12px; padding: 16px 18px 12px; }
 .document-archives-popover h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--ui-font-title); }
 .document-archives-popover header button { flex: none; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; }
-.document-archives-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 18px 18px; }
+.document-archives-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--floating-content-inset); }
 .document-archives-body p { margin: 0 0 14px; }
 .archive-hint, .archive-empty, .document-archives-body small { font-size: var(--ui-font-small); color: #68768c; }
 .document-archives-body form { display: grid; gap: 8px; margin-bottom: 16px; }

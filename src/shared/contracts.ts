@@ -39,10 +39,14 @@ export interface LargePdfBookmark {
   open?: boolean
   children?: LargePdfBookmark[]
 }
-export interface LargePdfOutput {
-  sourceId: string
+export type BlankPages = Record<number, { width: number; height: number }>
+export interface PageArrangement {
   pages?: number[]
   rotations?: Record<number, number>
+  blanks?: BlankPages
+}
+export interface LargePdfOutput extends PageArrangement {
+  sourceId: string
   format?: 'pdf' | 'eps'
   separate?: boolean
 }
@@ -304,7 +308,7 @@ export interface DesktopApi {
   readLargePdfPages(id: string, pages: number[]): Promise<Uint8Array>
   beginLargePdfEdit(id: string, page: number, overlaySize?: { width: number; height: number }): Promise<{ data: Uint8Array; edit: LargePdfEdit }>
   stageLargePdfPage(id: string, page: number, overlay: boolean, data: Uint8Array): Promise<void>
-  previewLargePdf(id: string, change?: { pages?: number[]; rotations?: Record<number, number>; bookmarks?: LargePdfBookmark[] }): Promise<PdfRangeSource>
+  previewLargePdf(id: string, change?: PageArrangement & { bookmarks?: LargePdfBookmark[] }): Promise<PdfRangeSource>
   commitLargePdf(id: string, original: string, saveAs: boolean): Promise<({ status: 'saved'; source: PdfRangeSource } & Pick<OpenedPdf, 'path' | 'name'>) | { status: 'canceled' } | { status: 'save-as-required'; target: string }>
   renderLargePdfPage(id: string, page: number, width: number, height: number): Promise<Uint8Array>
   writeLargePdf(request: LargePdfOutput): Promise<string[] | null>

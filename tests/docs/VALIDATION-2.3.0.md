@@ -1,0 +1,110 @@
+# PDFuck 2.3.0 验收
+
+## 改动与验证
+
+- 接续表格顶边缺失时，根据成组竖线的近页顶起点和第一条公共收底横线恢复单元格。原件与脱密夹具分别在三种缩放和两种文字输入顺序下做 48 组拖选。Electron 窗口额外执行两次实际鼠标跨格拖选。
+- 页面管理的详情栏在预览上方提供前插、后插空白页操作，空白页取所选页的可见尺寸及方向。统一缩放提供 50%、75%、100%、125%、150% 和 200% 六档。新测试验证了预览缩放、前后插入、取消、保存后回读、旋转页面尺寸、撤销重做，以及 QPDF 按需读取路径。
+- 缓存设置入口及弹窗按钮用常规字重。浮窗标题栏的关闭与最小化按钮在悬停或键盘聚焦时显示描边。新增界面测试覆盖这些状态、十语言、明暗主题和四档预置字号，共 80 组。
+- macOS 自动安装在退出前检查 DMG 中的应用标识、版本、签名和 CPU 架构。架构检查使用系统 `file`，安装脚本保留日志。测试覆盖安装预检失败、退出后启动、隔离路径和 Windows Shell 启动及取消提权。Office 测试覆盖 Homebrew 路径、打开临时副本、PowerPoint 到 Keynote 的回退及缺少转换器。
+
+## 脱密夹具
+
+`tests/fixtures/154509eadd15468a84ea2631a441658a.pdf` 是一页合成版式。保留表格线段及文字坐标，换用合成文字、数字和嵌入字体。重建时检查了 37 行原文，确认没有图片、链接、批注、附件、控件和原始元数据，同时比对原件的 SHA-256。夹具哈希见 `tests/fixtures/sanitization-manifest.json`。
+
+## Windows 打包与核验
+
+新增的五项单测、48 组 PDF 拖选、源码及解包程序的新增界面测试、类型检查和生产构建均通过。便携版已实际启动。核验了 201 个包内构建文件、NSIS 内嵌的应用二进制和 `app.asar`，以及 `latest.yml` 中的更新包摘要。安装版和便携版均未签名。Windows Shell 的安装启动及拒绝提权由测试模拟，未改动本机已有安装。
+
+图表识别与框选重跑 550 项历史单测，2.2.7 与 2.3.0 均为 521 通过、28 失败、1 跳过，失败用例名称一致。89 个历史脚本中 34 通过、40 退出失败、8 超时、7 缺样本或前置输出。已用 2.2.7 基线重跑每个未通过的脚本，未发现基线通过而本版失败的项目。
+
+```powershell
+node scripts/prepare-qpdf.cjs
+node tests/scripts/run-vitest.cjs run release-2.3.0-platform release-2.3.0-pages
+node tests/scripts/release-2.3.0-table.cjs
+npm run typecheck
+npx --no-install electron-vite build
+node tests/scripts/release-2.3.0-ui.cjs
+node tests/scripts/release-2.2.0-visual-history.cjs <已构建的 2.2.7 基线目录> --2.3.0
+npm run render:windows-installer
+npx --no-install electron-builder --win --x64 --config.electronDist=node_modules/electron/dist --publish never
+$env:PDFUCK_SMOKE_EXECUTABLE = (Resolve-Path 'release/win-unpacked/PDFuck.exe').Path
+node tests/scripts/release-2.3.0-ui.cjs
+Remove-Item Env:PDFUCK_SMOKE_EXECUTABLE
+node tests/scripts/release-2.2.4-package-check.cjs --2.3.0
+```
+
+设置 `PDFUCK_230_TABLE_ORIGINAL` 可让 PDF 专项同时测试私有原件。报告写入 `tests/output/release-2.3.0`，成品发布记录和校验清单位于 `release`。
+
+## macOS 打包与待实机验证项
+
+本轮工作区为 Windows，尚无可用的 macOS 构建环境。待在 Mac 上按打包指引第 6 节生成 APP、DMG 和 ZIP，并核对自动化授权声明。本轮只在 Windows 执行可移植的 updater 和 Office 定向测试。
+
+```bash
+npm run typecheck
+npx --no-install electron-vite build
+npm run render:dmg-background
+npx --no-install electron-builder --mac dir --config.electronDist=node_modules/electron/dist --publish never
+APP=release/mac-arm64/PDFuck.app
+# Intel 构建的 APP 通常位于 release/mac。没有 Developer ID 时进行 ad-hoc 签名。
+codesign --force --deep --sign - "$APP"
+codesign --force --sign - --entitlements resources/entitlements.mac.plist "$APP"
+codesign --verify --deep --strict "$APP"
+codesign -d --entitlements - "$APP"
+npx --no-install electron-builder --prepackaged "$APP" --mac dmg --publish never
+ditto -c -k --keepParent "$APP" release/PDFuck-2.3.0-macOS.zip
+hdiutil verify release/PDFuck-2.3.0-macOS.dmg
+PDFUCK_SMOKE_EXECUTABLE="$PWD/$APP/Contents/MacOS/PDFuck" node tests/scripts/release-2.3.0-ui.cjs
+shasum -a 256 release/PDFuck-2.3.0-macOS.{dmg,zip}
+```
+
+在 Mac 验收时，通过安装副本测试从 2.3.0 启动后续版本更新，覆盖正常重启、拒绝权限、错误镜像和未保存文档取消。用本地 PPTX 和 DOCX 分别测试拖入确认后转换、LibreOffice 和系统自动化两条路径，并在办公软件保留一个已打开的文档核对其状态。
+
+## 浮窗布局修订
+
+- 主题色、纸张背景选择窗使用共用标题栏和独立内容滚动区。标题栏贴合外框。浮窗内容统一采用 16 CSS 像素内边距，页面管理、打印、画板等分栏窗口在各自区域应用该间距。
+- 打开文档、文字编辑、页码、选页导出、合并、密码、更新、翻译设置等浮窗补齐标题栏关闭按钮。关闭调用原有取消或稍后处理动作。警告和错误弹窗保留明确的确认、取消或保存操作。
+- 颜色和语言选择器共用 SVG 展开箭头。展开后箭头翻转，遵循系统的减少动画设置。深色主题的颜色输入区和阿拉伯语环境的十六进制颜色显示一并核对。
+
+```powershell
+node tests/scripts/run-vitest.cjs run FloatingDismiss230
+npm run typecheck
+npx --no-install electron-vite build
+node tests/scripts/release-2.3.0-floating-ui.cjs
+node tests/scripts/release-2.3.0-ui.cjs
+node tests/scripts/release-2.2.4-resize-ui.cjs
+node tests/scripts/release-2.2.4-ui.cjs
+npx --no-install electron-builder --win --x64 --config.electronDist=node_modules/electron/dist --publish never
+$env:PDFUCK_SMOKE_EXECUTABLE = (Resolve-Path 'release/win-unpacked/PDFuck.exe').Path
+node tests/scripts/release-2.3.0-floating-ui.cjs
+node tests/scripts/release-2.3.0-ui.cjs
+Remove-Item Env:PDFUCK_SMOKE_EXECUTABLE
+node tests/scripts/release-2.2.4-package-check.cjs --2.3.0 --floating
+```
+
+关闭行为测试覆盖 11 类新增或补齐关闭的窗口及 3 类警告。源码和 Windows 解包成品均通过 14 类窗口的边距与关闭测试，以及两种颜色浮窗的 160 组语言、主题和字号组合。源码额外重跑 9 项窗口缩放，以及续表、图表预览和算法跳转专项。便携版已实际启动，201 个包内构建文件和 NSIS 内嵌应用通过比对，发布摘要和 SHA-256 清单已更新。截图和界面报告位于 `tests/output/release-2.3.0-floating`。
+
+## 批注建议与浮窗底栏修订
+
+- 编辑批注的「生成 AI 修改建议」位于正文滚动区，与批注编辑区及原文卡片共用左右边界。取消与确定位于固定底栏，和滚动区之间有分隔线及 12 CSS 像素的上方间距。
+- 内嵌建议填满窗口内容宽度。原文、自动上下文、手动补充和提示词共用外层滚动区。进入建议页从顶部开始，返回或按 Escape 保留编辑草稿。
+- 浮窗的固定底栏统一使用分隔线和上方间距，随内容滚动的操作组与前项保留段间距。打印、页面管理、缓存、翻译设置、画板等窗口已实测。
+- 初版 Windows 2.3.0 可复现 AI 入口位于固定底栏的问题。修订后的定向测试覆盖长原文、宽窄窗口、中德阿三种界面语言、明暗主题、重复进入建议及草稿返回。四项相关批注单测通过。完整对话框单测与 `b649103` 普通源码快照均为 14 项通过、8 项失败，失败名称相同。
+
+```powershell
+npm run typecheck
+npx --no-install electron-vite build
+node tests/scripts/release-2.3.0-annotation-layout.cjs
+node tests/scripts/release-2.3.0-floating-ui.cjs
+node tests/scripts/release-2.3.0-ui.cjs
+node tests/scripts/release-2.2.4-resize-ui.cjs
+node tests/scripts/release-2.2.0-visual-references-ui.cjs
+npx --no-install electron-builder --win --x64 --config.electronDist=node_modules/electron/dist --publish never
+$env:PDFUCK_SMOKE_EXECUTABLE = (Resolve-Path 'release/win-unpacked/PDFuck.exe').Path
+node tests/scripts/release-2.3.0-annotation-layout.cjs
+node tests/scripts/release-2.3.0-floating-ui.cjs
+node tests/scripts/release-2.3.0-ui.cjs
+Remove-Item Env:PDFUCK_SMOKE_EXECUTABLE
+node tests/scripts/release-2.2.4-package-check.cjs --2.3.0 --floating --annotation
+```
+
+源码与 Windows 解包成品各通过 6 组批注建议布局、6 次返回并保留草稿和 6 次重新进入。另验收 14 类浮窗，其中 11 类带操作区的窗口通过间距测量。安装包内嵌应用和更新摘要已复核，便携版已实际启动。长原文由测试脚本生成。截图和对话框单测对照位于 `tests/output/release-2.3.0-annotation`。本轮清理了临时 Git worktree，历史回归报告仍保存在主工作目录。

@@ -12,8 +12,11 @@ const { chromium } = require('playwright')
 const root = path.resolve(__dirname, '../..')
 const release = path.join(root, 'release')
 const resize = process.argv.includes('--resize')
-const output = path.join(root, resize ? 'tests/output/release-2.2.4-resize' : 'tests/output/release-2.2.4')
-const version = '2.2.4'
+const release230 = process.argv.includes('--2.3.0')
+const floatingRevision = release230 && process.argv.includes('--floating')
+const annotationRevision = release230 && process.argv.includes('--annotation')
+const output = path.join(root, 'tests/output', release230 ? 'release-2.3.0' : resize ? 'release-2.2.4-resize' : 'release-2.2.4')
+const version = release230 ? '2.3.0' : '2.2.4'
 const prefix = `PDFuck-${version}-Windows`
 const [installer, portable, unpacked, blockmap, update] = [
   `${prefix}-Setup.exe`, `${prefix}.exe`, 'win-unpacked/PDFuck.exe', `${prefix}-Setup.exe.blockmap`, 'latest.yml'
@@ -99,7 +102,7 @@ async function main() {
       [pscustomobject]@{ signatureStatus = (Get-AuthenticodeSignature -LiteralPath $file.FullName).Status.ToString(); productVersion = $file.VersionInfo.ProductVersion }
     } | ConvertTo-Json -Compress
   `], { encoding:'utf8', env:{ ...process.env, PDFUCK_224_BINARIES:JSON.stringify([installer, portable, unpacked]) } }))
-  for (const metadata of binaries) assert.match(metadata.productVersion, /^2\.2\.4(?:\.0)?$/)
+  for (const metadata of binaries) assert.ok([version, version + '.0'].includes(metadata.productVersion))
   const app = fs.readFileSync(unpacked)
   assert.equal(app.readUInt16LE(app.readUInt32LE(0x3c) + 4), 0x8664)
   const sevenZip = path.join(root, 'node_modules/electron-winstaller/vendor/7z-x64.exe')
@@ -115,11 +118,14 @@ async function main() {
     fs.rmSync(staging, { recursive:true, force:true, maxRetries:5, retryDelay:200 })
   }
   const yaml = fs.readFileSync(update, 'utf8')
-  assert.match(yaml, /^version: 2\.2\.4\s*$/m)
+  assert.ok(yaml.split(/\r?\n/).includes('version: ' + version))
   assert.ok(yaml.includes(path.basename(installer)) && yaml.includes(hash(fs.readFileSync(installer), 'sha512', 'base64')))
-  const source = JSON.parse(fs.readFileSync(path.join(output, resize ? 'source/results.json' : 'source/results-table-original.json'), 'utf8'))
-  const packaged = JSON.parse(fs.readFileSync(path.join(output, 'packaged/results.json'), 'utf8'))
-  if (resize) {
+  const source = JSON.parse(fs.readFileSync(path.join(output, release230 ? 'source/ui.json' : resize ? 'source/results.json' : 'source/results-table-original.json'), 'utf8'))
+  const packaged = JSON.parse(fs.readFileSync(path.join(output, release230 ? 'packaged/ui.json' : 'packaged/results.json'), 'utf8'))
+  if (release230) {
+    assert.deepEqual(source, { version, tableDrags:2, layoutCombinations:80, windowButtons:4, insertedBlankPages:2 })
+    assert.deepEqual(packaged, source)
+  } else if (resize) {
     assert.equal(source.version, version)
     assert.equal(source.checks.length, 9)
     assert.deepEqual(packaged, source)
@@ -127,11 +133,30 @@ async function main() {
     assert.deepEqual(source, { version, figureDrags:2, tableDrags:6, layoutCombinations:80, algorithmJumps:3 })
     assert.deepEqual(packaged, { ...source, tableDrags:3 })
   }
+  let floating
+  if (floatingRevision) {
+    const results = path.join(root, 'tests/output/release-2.3.0-floating')
+    const read = mode => JSON.parse(fs.readFileSync(path.join(results, mode, 'ui.json'), 'utf8'))
+    floating = read('source')
+    assert.equal(floating.dialogs.length, 14)
+    assert.equal(floating.pickerLayouts, 160)
+    assert.deepEqual(read('packaged'), floating)
+  }
+  let annotation
+  if (annotationRevision) {
+    const results = path.join(root, 'tests/output/release-2.3.0-annotation')
+    const read = mode => JSON.parse(fs.readFileSync(path.join(results, mode, 'ui.json'), 'utf8'))
+    annotation = read('source')
+    assert.deepEqual(annotation, { layouts: 6, suggestionReopens: 6, draftReturns: 6 })
+    assert.deepEqual(read('packaged'), annotation)
+  }
   const artifacts = [installer, portable, unpacked, blockmap, update].map((file, index) => {
     const data = fs.readFileSync(file)
     return { file, bytes:data.length, sha256:hash(data), ...binaries[index] }
   })
   const report = { product:'PDFuck', version, ...(resize ? { revision:'floating-window-resize' } : {}),
+    ...(floating ? { revision: 'floating-window-layout', floating } : {}),
+    ...(annotation ? { revision: 'annotation-suggestion-layout', annotation } : {}),
     platform:'Windows x64', buildFilesVerified:bundles.length, installerPayloadVerified:true,
     source, packaged, portable:await portableSmoke(), artifacts }
   fs.writeFileSync(path.join(release, prefix + '-release.json'), JSON.stringify(report, null, 2) + '\n')

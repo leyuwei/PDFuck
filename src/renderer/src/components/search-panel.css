@@ -7,10 +7,10 @@
 .pdf-search-heading small { color: #63728c; font-size: var(--ui-font-small); }
 .pdf-search-heading button { flex: none; width: 32px; height: 32px; padding: 0; border: 0; background: transparent; color: #63728c; font-size: var(--ui-font-title); }
 .pdf-search-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.pdf-search-input-row { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px 16px 12px; }
+.pdf-search-input-row { display: flex; flex-wrap: wrap; gap: 8px; padding: var(--floating-content-inset) var(--floating-content-inset) 12px; }
 .pdf-search-input-row input { flex: 1 1 12em; width: 0; min-width: min(100%, 12em); min-height: 42px; padding: 9px 11px; border: 1px solid #cbd6e9; border-radius: 9px; background: #fff; color: inherit; font-size: var(--ui-font-body); }
 .pdf-search-input-row button { flex: 0 0 auto; min-height: 42px; padding: 9px 16px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; font-size: var(--ui-font-body); }
-.pdf-search-options { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 12px 12px; color: #52627d; }
+.pdf-search-options { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 var(--floating-content-inset) 12px; color: #52627d; }
 .pdf-search-options label { display: flex; flex: 0 0 auto; max-width: 100%; align-items: center; gap: 5px; min-height: 28px; padding: 3px 5px; box-sizing: border-box; margin: 0; border: 1px solid #e0e6f0; border-radius: 8px; background: #f8faff; font-size: var(--ui-font-small); font-weight: 400; cursor: pointer; }
 .pdf-search-options label:has(:checked) { border-color: var(--theme-accent, #5575de); background: var(--theme-accent-faint, #eef3ff); }
 .pdf-search-options label.disabled { opacity: .55; cursor: default; }
@@ -50,10 +50,10 @@
 .pdf-search-body { display: flex; flex-direction: column; overflow: hidden; scrollbar-gutter: auto; }
 .pdf-search-controls { flex: 0 1 auto; min-height: 0; overflow: auto; }
 .pdf-search-panel.has-results .pdf-search-controls { flex: none; max-height: 52%; scrollbar-gutter: stable; }
-.pdf-search-input-row { padding: 8px 10px 6px; gap: 6px; }
+.pdf-search-input-row { padding: var(--floating-content-inset) var(--floating-content-inset) 12px; gap: 6px; }
 .pdf-search-input-row input { min-height: 34px; padding: 6px 8px; }
 .pdf-search-input-row button { min-height: 34px; padding: 6px 12px; }
-.pdf-search-options { padding: 0 8px 7px; gap: 3px; }
+.pdf-search-options { padding: 0 var(--floating-content-inset) 12px; gap: 3px; }
 .pdf-search-options label { min-height: 24px; padding: 2px 4px; }
 .pdf-regex-presets { min-height: 32px; width: calc(100% - 20px); margin: 0 10px 7px; padding: 5px 7px; }
 .pdf-search-error { margin: 0 10px 7px; }

@@ -116,6 +116,7 @@ let updateReady:Promise<void>|undefined
 let latestInstaller:{version:string;asset:UpdateAsset}|undefined
 let launchUpdate:(()=>Promise<void>)|undefined
 let launchingUpdate=false
+let checkingInstaller=false
 function updater(){
  if(!updateDownload){updateDownload=new AppUpdateDownload(join(resources().manager.catalog.root,'app-updates'),resources().transport,state=>{for(const window of BrowserWindow.getAllWindows())if(!window.isDestroyed())window.webContents.send('app:update-state',state)});updateReady=resources().ready.then(()=>updateDownload!.restore()).then(()=>{if(updateDownload?.state&&compareVersions(updateDownload.state.version,app.getVersion())<=0)updateDownload.action('cancel')})}
  return updateDownload
@@ -130,7 +131,7 @@ async function cachedFiles() {
 
 function cacheInUse(group: CacheEntry['group']) {
   if (group === 'libraries') return resourceReads > 0 || hasOcrJobs() || resources().manager.hasRequests()
-  return group === 'updates' && Boolean(updatePreparing || updater().isBusy() || launchUpdate || launchingUpdate)
+  return group === 'updates' && Boolean(updatePreparing || updater().isBusy() || checkingInstaller || launchUpdate || launchingUpdate)
 }
 
 async function withFeatureFiles<T>(operation: () => Promise<T>): Promise<T> {
@@ -363,8 +364,10 @@ async function openPdfImports(paths: string[]): Promise<PdfImportFile[]> {
         })
         files.push({ name: basename(path), format: 'pdf', sourceFormat, data })
       } catch (error) {
-        if (error instanceof OfficeImportError && error.code === 'converter-unavailable') throw new Error('导入 Word 或 PowerPoint 文档需要 LibreOffice，或 Windows/macOS 上的 Microsoft Office。请安装后重试。')
-        throw new Error('无法转换 Word 或 PowerPoint 文档。请确认文件有效、未受密码保护，并检查 LibreOffice 或 Microsoft Office 权限。')
+        if (error instanceof OfficeImportError && error.code === 'converter-unavailable') {
+          throw new Error(process.platform === 'darwin' ? 'ui.officeMacConverterMissing' : 'ui.importingWordOrPowerpointDocumentsRequiresLibreofficeOrMicrosoftOffice')
+        }
+        throw new Error(process.platform === 'darwin' ? 'ui.officeMacConversionFailed' : 'ui.cannotConvertTheWordOrPowerpointDocumentConfirmThatThe')
       }
     } else throw new Error('仅支持导入 PDF、PNG、JPG、JPEG、EPS、Word 或 PowerPoint 文件。')
   }
@@ -1313,19 +1316,22 @@ app.whenReady().then(async () => {
   ipcMain.handle('app:update-install',async event=>{
     const {interfaceLanguage}=requireWindowSession(event.sender)
     if(cacheClearing)throw resourceError('busy')
-    if(!app.isPackaged||launchUpdate||launchingUpdate)throw Error('updates.installUnavailable')
+    if(!app.isPackaged||checkingInstaller||launchUpdate||launchingUpdate)throw Error('updates.installUnavailable')
+    checkingInstaller=true
     const service=updater()
-    await updateReady
-    const state=service.state
-    const file=await service.installer()
-    if(cacheClearing||!state||state!==service.state||launchUpdate||event.sender.isDestroyed())throw Error('updates.installUnavailable')
-    service.setInstalling(true)
     try{
-      launchUpdate=await prepareUpdateLaunch(service.root,file,state.version,app.getPath('exe'),process.platform,process.arch,nativeText(interfaceLanguage,'updates.installUnavailable'))
+      await updateReady
+      const state=service.state
+      const file=await service.installer()
+      if(!state||state!==service.state||event.sender.isDestroyed())throw Error('updates.installUnavailable')
+      const launch=await prepareUpdateLaunch(service.root,file,state.version,app.getPath('exe'),process.platform,process.arch,nativeText(interfaceLanguage,'updates.installUnavailable'))
+      if(state!==service.state||event.sender.isDestroyed())throw Error('updates.installUnavailable')
+      launchUpdate=launch
+      service.setInstalling(true)
     }catch(error){
-      service.setInstalling(false)
-      throw error
-    }
+      console.error('Could not prepare the update installer.',error)
+      throw Error('updates.installUnavailable')
+    }finally{checkingInstaller=false}
     app.quit()
   })
   ipcMain.on('app:update-cancel-install',event=>{

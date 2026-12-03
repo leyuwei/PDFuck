@@ -38,6 +38,7 @@ it('does not revive a canceled download when a pending stream finishes and persi
 })
 it('generates a syntactically valid installer that waits for exit, verifies app identity/version/architecture and rolls back',()=>{
  const script=macUpdateScript("/tmp/a'b.dmg",'/Applications/PDFuck.app','2.1.21',12345,'arm64',"/tmp/a'b.sh")
- expect(execFileSync('/bin/bash',['-n'],{input:script}).toString()).toBe('');for(const value of ['kill -0 12345','CFBundleIdentifier','CFBundleShortVersionString','codesign --verify','lipo -archs','trap cleanup EXIT','previous-','with administrator privileges','display alert'])expect(script).toContain(value)
+ if(process.platform!=='win32')expect(execFileSync('/bin/bash',['-n'],{input:script}).toString()).toBe('')
+ for(const value of ['kill -0 12345','CFBundleIdentifier','CFBundleShortVersionString','codesign --verify','/usr/bin/file -b','trap cleanup EXIT','previous.app','with administrator privileges','display alert'])expect(script).toContain(value)
  expect(()=>macUpdateScript('a','/','x;bad',1,'arm64','a')).toThrow()
 })

@@ -7,13 +7,14 @@ const { _electron } = require('playwright')
 const { algorithmFixture, archive, tableArchive, figureOriginal, tableOriginal } = require('./release-2.2.4-pdf.cjs')
 
 const root = path.resolve(__dirname, '../..')
+const version = require('../../package.json').version
 const executable = process.env.PDFUCK_SMOKE_EXECUTABLE
 const output = path.join(root, 'tests/output/release-2.2.4', executable ? 'packaged' : 'source')
 const languages = ['zh', 'en', 'ja', 'ru', 'es', 'fr', 'de', 'pt', 'ko', 'ar']
 
 async function main() {
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'pdfuck-224-ui-'))
-  const result = { version: '2.2.4', figureDrags: 0, tableDrags: 0, layoutCombinations: 0, algorithmJumps: 0 }
+  const result = { version, figureDrags: 0, tableDrags: 0, layoutCombinations: 0, algorithmJumps: 0 }
   let app
   try {
     await fs.mkdir(output, { recursive: true })
@@ -26,7 +27,7 @@ async function main() {
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1320, 870))
-    assert.equal(await page.locator('.about-trigger small').innerText(), 'v2.2.4')
+    assert.equal(await page.locator('.about-trigger small').innerText(), `v${version}`)
     const guide = page.locator('.guide-card header button')
     if (await guide.isVisible()) await guide.click()
     const view = page.locator('.tool-panel')

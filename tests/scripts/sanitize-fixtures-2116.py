@@ -24,7 +24,7 @@ def replacement(text):
     return ''.join(result)
 
 
-def sanitize(source, target, *, split_graphics=False, graphic_placeholder=None, preserve_thin_rules=False, close_rule_paths=True, preserve_thin_fills=False):
+def sanitize(source, target, *, split_graphics=False, graphic_placeholder=None, preserve_thin_rules=False, close_rule_paths=True, preserve_thin_fills=False, rules_only=False):
     original = fitz.open(source)
     print('Rebuilding',target.name,flush=True)
     clean = fitz.open()
@@ -45,7 +45,7 @@ def sanitize(source, target, *, split_graphics=False, graphic_placeholder=None, 
                     rect = part[1]
                     if preserve_thin_fills and drawing['type'] == 'f' and min(rect.width, rect.height) <= 1:
                         page.draw_rect(rect, color=None, fill=(.45,.45,.45))
-                    elif rect.width >= 30 and rect.height >= 20:
+                    elif not rules_only and rect.width >= 30 and rect.height >= 20:
                         rules.draw_rect(rect)
                     elif preserve_thin_rules and min(rect.width, rect.height) <= 1.2 and max(rect.width, rect.height) >= 2:
                         cx, cy = (rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2
@@ -60,7 +60,7 @@ def sanitize(source, target, *, split_graphics=False, graphic_placeholder=None, 
         rules.finish(color=(.45,.45,.45),width=.3,closePath=close_rule_paths)
         rules.commit()
         # No source image is embedded, including scans, signatures, logos and QR codes.
-        for image in old.get_image_info() if graphic_placeholder is None else []:
+        for image in old.get_image_info() if graphic_placeholder is None and not rules_only else []:
             rect = fitz.Rect(image['bbox']) & page.rect
             if not rect.is_empty: page.draw_rect(rect,color=(.65,.65,.65),fill=(.94,.94,.94),width=.4)
         if graphic_placeholder is not None:

@@ -5,9 +5,10 @@ const assert = require('node:assert/strict')
 
 const root = path.resolve(__dirname, '../..')
 const baseline = path.resolve(process.argv[2])
-const currentRelease = process.argv.includes('--2.2.4')
-const recheck = new Set(process.argv.slice(3).filter(value => value !== '--2.2.4'))
-const target = path.join(root, currentRelease ? 'tests/output/release-2.2.4/history' : 'tests/output/release-2.2.0-visuals/history')
+const release230 = process.argv.includes('--2.3.0')
+const currentRelease = release230 || process.argv.includes('--2.2.4')
+const recheck = new Set(process.argv.slice(3).filter(value => !['--2.2.4', '--2.3.0'].includes(value)))
+const target = path.join(root, 'tests/output', release230 ? 'release-2.3.0' : currentRelease ? 'release-2.2.4' : 'release-2.2.0-visuals', 'history')
 const env = { ...process.env }
 delete env.PDFUCK_SMOKE_EXECUTABLE
 delete env.PDFUCK_PACKAGED_EXECUTABLE
@@ -41,6 +42,12 @@ if (currentRelease) {
     'release-2.2.0-panels-ui', 'release-2.2.0-title-table-selection-ui', 'release-2.2.0-glyphs-ui',
     'release-2.2.0-page-text-boxes-ui', 'release-2.2.0-visuals-ui', 'release-2.2.0-visual-references-ui',
     'release-2.2.0-visual-navigation-ui', 'release-2.2.0-margins-ui', 'release-2.2.2-selection-lab-ui', 'selection-temporal-ui')
+}
+if (release230) {
+  layout.push('release-2.2.4-pdf', 'release-2.1.21-insertion-documents')
+  ui.push('release-2.2.4-ui', 'release-2.2.3-marquee-ui', 'reading-navigation-ui-smoke',
+    'release-2.1.17-reading-previews-ui', 'release-2.1.17-reading-windows-ui', 'release-2.1.4-search-ui',
+    'release-2.2.0-columns-ui', 'release-2.2.0-sidebar-copy-ui', 'release-2.2.4-resize-ui')
 }
 
 function run(source, name, phase, timeout) {

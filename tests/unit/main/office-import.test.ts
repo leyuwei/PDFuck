@@ -75,7 +75,7 @@ describe('cross-platform Office imports', () => {
     await writeFile(source, 'PPTX fixture')
     const result = await convertOfficeDocument(source, {
       platform: 'darwin', resourcesPath: root, homePath: root, temporaryPath: root,
-      environment: { PATH: '' }, exists: (candidate) => candidate === '/usr/bin/osascript',
+      environment: { PATH: '' }, exists: (candidate) => candidate === '/usr/bin/osascript' || candidate === '/Applications/Microsoft PowerPoint.app',
       execute: async (_command, args) => { await writeFile(args[3], '%PDF-1.7\npowerpoint fallback') }
     })
     expect(new TextDecoder().decode(result)).toContain('powerpoint fallback')
