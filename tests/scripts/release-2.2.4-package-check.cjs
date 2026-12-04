@@ -20,7 +20,9 @@ const annotationKeysRevision = release230 && process.argv.includes('--annotation
 const memoryUiRevision = release230 && process.argv.includes('--memory-ui')
 const windowResizeRevision = release230 && process.argv.includes('--window-resize')
 const fixedPromptsRevision = release230 && process.argv.includes('--fixed-prompts')
-const output = path.join(root, 'tests/output', fixedPromptsRevision ? 'release-2.3.0-fixed-prompts'
+const dialogLayoutRevision = release230 && process.argv.includes('--dialog-layout')
+const output = path.join(root, 'tests/output', dialogLayoutRevision ? 'release-2.3.0-dialog-layout'
+  : fixedPromptsRevision ? 'release-2.3.0-fixed-prompts'
   : windowResizeRevision ? 'release-2.3.0-window-resize'
   : memoryUiRevision ? 'release-2.3.0-memory-ui'
   : release230 ? 'release-2.3.0' : resize ? 'release-2.2.4-resize' : 'release-2.2.4')
@@ -130,7 +132,14 @@ async function main() {
   assert.ok(yaml.includes(path.basename(installer)) && yaml.includes(hash(fs.readFileSync(installer), 'sha512', 'base64')))
   const source = JSON.parse(fs.readFileSync(path.join(output, release230 ? 'source/ui.json' : resize ? 'source/results.json' : 'source/results-table-original.json'), 'utf8'))
   const packaged = JSON.parse(fs.readFileSync(path.join(output, release230 ? 'packaged/ui.json' : 'packaged/results.json'), 'utf8'))
-  if (fixedPromptsRevision) {
+  if (dialogLayoutRevision) {
+    assert.deepEqual(source, {
+      fixedWindows: ['interface-size', 'new-document', 'theme-color', 'paper-background', 'memory'],
+      fills: ['recent-files', 'empty-recent-files', 'about-overview', 'about-release-notes', 'export-page-grid'],
+      exportScroll: true, subtitleWeight: 400, bookmarkAlignment: ['en', 'ar'],
+    })
+    assert.deepEqual(packaged, source)
+  } else if (fixedPromptsRevision) {
     assert.deepEqual(source, {
       fixedWindows: ['unsaved-close', 'save-as-required', 'confirm', 'secure-storage-notice', 'pdf-password', 'error'],
       preservesDraft: true, savedSizeIgnored: true, promptMoves: true, longErrorScrolls: true,
@@ -209,6 +218,7 @@ async function main() {
     ...(memoryUiRevision ? { revision: 'memory-management-and-ui' } : {}),
     ...(windowResizeRevision ? { revision: 'floating-window-resize-and-title' } : {}),
     ...(fixedPromptsRevision ? { revision: 'fixed-size-prompts' } : {}),
+    ...(dialogLayoutRevision ? { revision: 'dialog-layout' } : {}),
     platform:'Windows x64', buildFilesVerified:bundles.length, installerPayloadVerified:true,
     source, packaged, portable:await portableSmoke(), artifacts }
   fs.writeFileSync(path.join(release, prefix + '-release.json'), JSON.stringify(report, null, 2) + '\n')

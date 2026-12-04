@@ -214,3 +214,22 @@ node tests/scripts/release-2.2.4-package-check.cjs --2.3.0 --fixed-prompts
 ```
 
 新增专项使用深色主题、阿拉伯语和最大字号实测六类提示框，同时核对关闭取消后批注仍在、错误长文可滚动，以及内存管理和全文审阅须知仍可缩放。界面报告位于 `tests/output/release-2.3.0-fixed-prompts`。
+
+## 浮窗内容布局修订
+
+界面字号、新建文档、主题色、纸张背景和内存管理忽略旧版保存的尺寸，仍可通过标题栏移动。打开文档的最近文件列表、关于的概览和更新说明、导出的页面选择网格随浮窗伸缩，操作区固定在底部。浮窗副标题使用常规字重，书签识别图标在标题栏垂直居中，跟随语言方向放在标题起始侧。
+
+```powershell
+npm run typecheck
+npx --no-install electron-vite build
+node tests/scripts/release-2.3.0-dialog-layout.cjs
+npx --no-install electron-builder --win --x64 --config.electronDist=node_modules/electron/dist --publish never
+$env:PDFUCK_SMOKE_EXECUTABLE = (Resolve-Path 'release/win-unpacked/PDFuck.exe').Path
+node tests/scripts/release-2.3.0-dialog-layout.cjs
+Remove-Item Env:PDFUCK_SMOKE_EXECUTABLE
+node tests/scripts/release-2.2.4-package-check.cjs --2.3.0 --dialog-layout
+```
+
+专项覆盖有内容与空的最近文件列表、无法检查更新与长更新说明、窄窗口中的页面选择滚动和副标题字重。图标对齐用英语浅色小字号与阿拉伯语深色最大字号组合验证。报告位于 `tests/output/release-2.3.0-dialog-layout`。
+
+源码与 Windows 解包成品均通过专项。安装包内嵌应用、201 个构建文件和更新摘要核对通过，便携版已实际启动。

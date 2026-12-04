@@ -12,7 +12,7 @@ export function NewDocumentIcon({ plus = true }: { plus?: boolean }) {
 }
 
 export function NewDocumentDialog({ busy, onCancel, onCreate }: { busy: boolean; onCancel(): void; onCreate(type: 'md' | 'txt'): void }) {
-  const floating = useFloatingWindow(true, false, { storageKey: 'pdfuck.new-document-window.v1' })
+  const floating = useFloatingWindow(true, false, { storageKey: 'pdfuck.new-document-window.v1', resizable: false })
   const { ref } = floating
   useLayoutEffect(() => { ref.current?.querySelector<HTMLButtonElement>('.new-document-choice')?.focus() }, [])
   return <div className="modal-backdrop new-document-backdrop" onPointerDown={event => { if (event.target === event.currentTarget && !busy) onCancel() }} onKeyDown={event => {

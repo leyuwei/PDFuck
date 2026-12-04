@@ -91,7 +91,13 @@
     color: inherit;
   }
 
-  & :is(p, small) { font-size: var(--ui-font-small) !important; }
+  & :is(p, small) {
+    &,
+    & :is(b, strong) {
+      font-size: var(--ui-font-small) !important;
+      font-weight: normal !important;
+    }
+  }
 
   & > :is(div, span):has(h1, h2, h3, b, strong):not([aria-hidden="true"], .page-manager-stats),
   & :is(div, span):has(> :is(h1, h2, h3, b, strong)):has(> :is(p, small)) {
@@ -178,7 +184,7 @@
   margin-block-start: var(--floating-content-inset);
   flex-wrap: wrap;
 }
-.scroll-window:is(.password-dialog, .secure-storage-dialog, .page-number-dialog, .watermark-dialog, .page-selection-dialog)
+.scroll-window:is(.password-dialog, .secure-storage-dialog, .page-number-dialog, .watermark-dialog)
   > .window-scroll-body > .modal-actions { margin: var(--floating-content-inset) 0 0; padding: 0; }
 
 /* Keep actions clear of the scroll edge even when the content is clipped. */
@@ -200,6 +206,49 @@
   padding: var(--floating-content-inset);
 }
 .citation-content .citation-reference-list p:first-child { margin-block-start: 0; }
+
+/* The lists and notes take the space between the heading and the actions. */
+:is(.open-pdf-dialog, .page-selection-dialog, .about-dialog).scroll-window > .window-scroll-body {
+  display: flex;
+  flex-direction: column;
+}
+:is(.open-pdf-dialog, .page-selection-dialog, .about-dialog) > .window-scroll-body > * { flex: none; }
+:is(.open-pdf-dialog, .page-selection-dialog, .about-dialog) > .window-scroll-body > :is(.open-pdf-recent, .page-selection-grid, .release-notes, .about-overview:only-child) {
+  flex: 1 1 auto;
+}
+.open-pdf-dialog .open-pdf-recent, .page-selection-dialog .page-selection-grid { max-height: none; }
+.open-pdf-dialog .open-pdf-recent { min-height: 60px; }
+.open-pdf-dialog .open-pdf-empty { height: 100%; }
+.open-pdf-dialog .open-pdf-recent-heading { margin-block-start: 0; }
+
+.page-selection-dialog .page-selection-shortcuts { flex-wrap: wrap; padding-inline: 0; }
+.page-selection-dialog .page-selection-shortcuts button { flex-basis: 5em; }
+.page-selection-dialog .page-selection-grid {
+  min-height: 60px;
+  align-content: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(65px, 5em)), 1fr));
+  border: 1px solid var(--floating-heading-border);
+  border-radius: 8px;
+}
+.scroll-window.page-selection-dialog > .modal-actions {
+  padding: var(--floating-action-gap) var(--floating-content-inset) var(--floating-content-inset);
+}
+
+.about-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--floating-content-inset);
+  border: 1px solid var(--floating-heading-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--theme-accent) 4%, var(--floating-heading-surface));
+  overflow-wrap: anywhere;
+}
+.about-overview > :is(p, button) { margin: 0; }
+.about-overview > [role="status"] { margin-block-start: auto; }
+.about-dialog .release-notes { display: flex; flex-direction: column; min-height: 6em; margin-block: var(--floating-action-gap) 0; }
+.about-dialog .release-notes > h3 { flex: none; }
+.about-dialog .release-notes-content { flex: 1 1 auto; min-height: 0; max-height: none; }
 
 .picker-chevron {
   display: block;

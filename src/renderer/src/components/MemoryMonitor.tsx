@@ -96,7 +96,7 @@ export function MemoryMonitor({ savedTabs, onCloseTabs }: { savedTabs: number; o
     {open && createPortal(
       <div ref={backdrop} className="modal-backdrop" onClick={event => { if (event.target === event.currentTarget) close() }}
         onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); close() } }}>
-        <ScrollWindow className="modal memory-dialog" aria-labelledby="memory-title" onDismiss={close}
+        <ScrollWindow resizable={false} className="modal memory-dialog" aria-labelledby="memory-title" onDismiss={close}
           footer={<footer className="modal-actions">
             {savedTabs > 0 && <button type="button" className="memory-close-tabs" disabled={closingTabs} onClick={() => void closeTabs()}>
               {t('memory.closeTabs', { count: number.format(savedTabs) })}

@@ -160,7 +160,7 @@ export function ThemeColorPicker({ label, value, theme, disabled = false, onChan
     {open && createPortal(<div className={`modal-backdrop theme-color-dialog-backdrop${theme === 'dark' ? ' theme-dark' : ''}`}
       onPointerDown={event => { if (event.currentTarget === event.target) dismiss() }}
       onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss() } }}>
-      <ScrollWindow className="modal theme-color-popover" onDismiss={dismiss} role="dialog" aria-modal="true" aria-label={t('theme.dialog', { label })}>
+      <ScrollWindow resizable={false} className="modal theme-color-popover" onDismiss={dismiss} role="dialog" aria-modal="true" aria-label={t('theme.dialog', { label })}>
         <header className="theme-color-popover-heading"><h2>{label}</h2></header>
         <div className="theme-color-editor-label"><span>{ui('ui.saturationBrightness')}</span><b dir="ltr">{hsvToHex(hsv).toUpperCase()}</b></div>
         <div className="theme-color-field" aria-label={ui('ui.saturationAndBrightness')}

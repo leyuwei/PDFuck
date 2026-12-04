@@ -4,7 +4,14 @@
 .bookmark-recognition-heading { background: linear-gradient(180deg, #fff, #fafbfe); }
 .bookmark-recognition-heading h2 { margin: 0; }
 .bookmark-recognition-heading p { margin: 2px 0 0; color: #647189; font-size: var(--ui-font-small); }
-.bookmark-recognition-icon { color: var(--theme-accent); }
+.bookmark-recognition-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 18px;
+  block-size: 18px;
+  color: var(--theme-accent);
+  background: var(--theme-accent-soft);
+}
 .bookmark-recognition-icon .reading-tool-icon { color: inherit; }
 
 .bookmark-recognition-body { min-width: 0; min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
