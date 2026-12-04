@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect } from 'react'
 import { ui } from '../lib/i18n'
+import { useFloatingWindow } from '../lib/floating-window'
+import { ScrollWindow } from './ScrollWindow'
 import './new-document.css'
 
 export function NewDocumentIcon({ plus = true }: { plus?: boolean }) {
@@ -10,7 +12,8 @@ export function NewDocumentIcon({ plus = true }: { plus?: boolean }) {
 }
 
 export function NewDocumentDialog({ busy, onCancel, onCreate }: { busy: boolean; onCancel(): void; onCreate(type: 'md' | 'txt'): void }) {
-  const ref = useRef<HTMLDivElement>(null)
+  const floating = useFloatingWindow(true, false, { storageKey: 'pdfuck.new-document-window.v1' })
+  const { ref } = floating
   useLayoutEffect(() => { ref.current?.querySelector<HTMLButtonElement>('.new-document-choice')?.focus() }, [])
   return <div className="modal-backdrop new-document-backdrop" onPointerDown={event => { if (event.target === event.currentTarget && !busy) onCancel() }} onKeyDown={event => {
     event.stopPropagation()
@@ -20,11 +23,11 @@ export function NewDocumentDialog({ busy, onCancel, onCreate }: { busy: boolean;
       const index = buttons.indexOf(window.document.activeElement as HTMLButtonElement)
       event.preventDefault(); buttons[(index + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus()
     }
-  }}><div ref={ref} className="new-document-dialog" role="dialog" aria-modal="true" aria-label={ui('text.new')} aria-busy={busy}>
-    <header><h2>{ui('text.new')}</h2><button type="button" className="new-document-close" disabled={busy} onClick={onCancel} aria-label={ui('ui.close')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button></header>
+  }}><ScrollWindow ref={ref} style={{ ...floating.style, position: 'fixed' }} className="new-document-dialog" role="dialog" aria-modal="true" aria-label={ui('text.new')} aria-busy={busy}>
+    <header {...floating.dragHandlers}><h2>{ui('text.new')}</h2><button type="button" className="new-document-close" disabled={busy} onClick={onCancel} aria-label={ui('ui.close')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button></header>
     <div className="new-document-choices">{(['md', 'txt'] as const).map(type => <button type="button" key={type} className="new-document-choice" disabled={busy} onClick={() => onCreate(type)}>
       <span className={`new-document-file new-document-file-${type}`} aria-hidden="true"><NewDocumentIcon plus={false} /><b dir="ltr">{type === 'md' ? 'M↓' : 'Aa'}</b></span>
       <b>{type === 'md' ? 'Markdown' : 'TXT'}</b><small>{ui(type === 'md' ? 'text.newMarkdownHint' : 'text.newTxtHint')}</small><em dir="ltr">.{type}</em>
     </button>)}</div>
-  </div></div>
+  </ScrollWindow></div>
 }

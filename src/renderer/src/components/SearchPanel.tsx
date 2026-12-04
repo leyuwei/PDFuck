@@ -94,7 +94,7 @@ export function SearchPanel({ ref, document: pdf, source, focusToken = 0, initia
   const runRef = useRef(0), inputRef = useRef<HTMLInputElement>(null)
   const returnFocus = useRef(window.document.activeElement as HTMLElement | null)
   const hasResults = results.length > 0
-  const floating = useFloatingWindow(true, false, { storageKey: 'pdfuck.search-window-size.v1', resizable: hasResults, minWidth: 320, minHeight: 200 })
+  const floating = useFloatingWindow(true, false, { storageKey: 'pdfuck.search-window-size.v1', minWidth: 320, minHeight: 140 })
   useImperativeHandle(ref, () => ({
     avoidRegion(area) {
       const bounds = floating.ref.current?.getBoundingClientRect()

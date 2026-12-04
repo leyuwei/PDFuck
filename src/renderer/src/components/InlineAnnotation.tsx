@@ -51,7 +51,7 @@ export function InlineAnnotation({ annotation, zoom, markdown, onReply, onEdit, 
       const body = card.querySelector('.inline-annotation-body')!
       const height = Math.min(420, area.height, card.offsetHeight + body.scrollHeight - body.clientHeight)
       const next = inlineAnnotationPosition({ x: bounds.x * zoom, y: bounds.y * zoom, width: bounds.width * zoom, height: bounds.height * zoom }, area, Math.min(360, area.width), height)
-      setPosition({ ...next, visibility: 'visible' })
+      setPosition({ ...next, maxWidth: Math.max(0, area.x + area.width - next.left), visibility: 'visible' })
     }
     place()
     const observer = new ResizeObserver(place); observer.observe(viewer); observer.observe(card)

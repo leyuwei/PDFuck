@@ -3,11 +3,20 @@ import { ui, useInterfaceLanguage } from '../lib/i18n'
 import { Children, cloneElement, isValidElement, useEffect, useRef, type ComponentPropsWithRef, type ReactElement, type ReactNode } from 'react'
 
 /** The heading is outside the scrollport, so scrollbars cannot cross its title. */
-export function ScrollWindow({ children, footer, className = '', autoHideScrollbar = false, onDismiss, ref: externalRef, ...props }: ComponentPropsWithRef<'div'> & { autoHideScrollbar?: boolean; footer?: ReactNode; onDismiss?(): void }) {
+export function ScrollWindow({ children, footer, className = '', autoHideScrollbar = false, resizable = true, onDismiss, ref: externalRef, ...props }: ComponentPropsWithRef<'div'> & {
+  autoHideScrollbar?: boolean
+  footer?: ReactNode
+  resizable?: boolean
+  onDismiss?(): void
+}) {
   useInterfaceLanguage()
   const body = useRef<HTMLDivElement>(null)
-  const automaticDrag = className.split(/\s+/).includes('modal') && !externalRef
-  const floating = useFloatingWindow(automaticDrag, false, { storageKey: `pdfuck.modal-window.${className.trim().split(/\s+/).sort().join('.')}.v1` })
+  const automaticDrag = !externalRef && (className.split(/\s+/).includes('modal') ||
+    props.role === 'dialog' || props.role === 'alertdialog')
+  const floating = useFloatingWindow(automaticDrag, false, {
+    storageKey: `pdfuck.modal-window.${className.trim().split(/\s+/).sort().join('.')}.v1`,
+    resizable,
+  })
   useEffect(() => {
     const element = automaticDrag ? floating.ref.current : typeof externalRef === 'object' ? externalRef?.current : undefined
     const backdrop = element?.closest<HTMLElement>('.modal-backdrop')

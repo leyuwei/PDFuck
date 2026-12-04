@@ -46,18 +46,8 @@
 }
 .document-memo textarea::placeholder { color: var(--utility-muted); }
 .document-memo textarea:focus-visible { outline: 1px solid var(--theme-accent); }
-.document-memo::after {
-  content: '';
-  position: absolute;
-  inset: auto 4px 4px auto;
-  width: 9px;
-  height: 9px;
-  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--utility-muted) 3px 4px);
-  clip-path: polygon(100% 0, 100% 100%, 0 100%);
-  pointer-events: none;
-}
 .tool-panel-action.document-memo-launch[data-window-state="open"] { border-color: var(--theme-accent); }
-.modal.cache-settings.scroll-window { width: min(640px, calc(100vw - 28px)); max-height: min(560px, var(--floating-max-height, calc(100dvh - 132px))); padding: 0; color: var(--utility-ink); background: var(--utility-surface); }
+.modal.cache-settings.scroll-window { width: min(640px, calc(100vw - 28px)); max-height: var(--floating-max-height, calc(100dvh - 132px)); padding: 0; color: var(--utility-ink); background: var(--utility-surface); }
 .modal.cache-settings > .window-scroll-body { padding: 0 16px 14px; }
 .cache-summary { display: grid; gap: 6px; padding: 0 0 4px; color: var(--utility-muted); }
 .cache-summary p { margin: 0; }

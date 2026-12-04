@@ -13,6 +13,34 @@
   --floating-heading-ink: #eef3fc;
 }
 
+[data-floating-resizable] {
+  resize: none !important;
+  -webkit-app-region: no-drag;
+}
+[data-floating-resizable]::after {
+  content: '';
+  position: absolute;
+  inset: auto 5px 5px auto;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  background: repeating-linear-gradient(135deg, transparent 0 3px, currentColor 3px 4px);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  opacity: .45;
+  touch-action: none;
+}
+[dir="rtl"] [data-floating-resizable]::after { right: auto; left: 5px; transform: scaleX(-1); }
+[data-floating-edge="n"], [data-floating-edge="s"] { --floating-resize-cursor: ns-resize; }
+[data-floating-edge="e"], [data-floating-edge="w"] { --floating-resize-cursor: ew-resize; }
+[data-floating-edge="nw"], [data-floating-edge="se"] { --floating-resize-cursor: nwse-resize; }
+[data-floating-edge="ne"], [data-floating-edge="sw"] { --floating-resize-cursor: nesw-resize; }
+[data-floating-edge], [data-floating-edge] :where(*) { cursor: var(--floating-resize-cursor) !important; }
+
+/* Document previews keep their page anchors and viewport limits. */
+:is(.inline-annotation, .visual-reference-preview, .feature-guide:not(.compact) .guide-card) { resize: both; }
+.feature-guide.welcome .guide-card { max-width: calc(100vw - 32px); }
+.feature-guide.practicing .guide-card { max-width: calc(100vw - 116px); }
+
 /* The first child of a scroll window is its title. Its body has a separate scrollport. */
 :is(
   .scroll-window:is(.modal, .ai-polish-window, [role="dialog"], [role="alertdialog"]) > :first-child:not(.window-scroll-body),
@@ -66,12 +94,22 @@
   & :is(p, small) { font-size: var(--ui-font-small) !important; }
 
   & > :is(div, span):has(h1, h2, h3, b, strong):not([aria-hidden="true"], .page-manager-stats),
-  & :is(.drawing-board-heading, .print-heading-copy) > div {
-    display: flex;
+  & :is(div, span):has(> :is(h1, h2, h3, b, strong)):has(> :is(p, small)) {
+    display: flex !important;
     align-items: baseline;
     flex-wrap: nowrap;
     gap: 7px;
     min-width: 0;
+  }
+  & :is(div, span):has(> :is(h1, h2, h3, b, strong)):has(> :is(p, small)) {
+    overflow: hidden;
+    & > :is(h1, h2, h3, b, strong) { flex: 0 0 auto; order: -1; }
+    & > :is(p, small) {
+      flex: 0 1 auto;
+      min-width: 0;
+      order: 1;
+      opacity: .85;
+    }
   }
 
   & > :is(div, span):has(h1, h2, h3, b, strong):not([aria-hidden="true"], .page-manager-stats),

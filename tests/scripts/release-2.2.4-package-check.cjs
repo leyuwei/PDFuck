@@ -18,7 +18,11 @@ const annotationRevision = release230 && process.argv.includes('--annotation')
 const caretRevision = release230 && process.argv.includes('--caret')
 const annotationKeysRevision = release230 && process.argv.includes('--annotation-keys')
 const memoryUiRevision = release230 && process.argv.includes('--memory-ui')
-const output = path.join(root, 'tests/output', memoryUiRevision ? 'release-2.3.0-memory-ui'
+const windowResizeRevision = release230 && process.argv.includes('--window-resize')
+const fixedPromptsRevision = release230 && process.argv.includes('--fixed-prompts')
+const output = path.join(root, 'tests/output', fixedPromptsRevision ? 'release-2.3.0-fixed-prompts'
+  : windowResizeRevision ? 'release-2.3.0-window-resize'
+  : memoryUiRevision ? 'release-2.3.0-memory-ui'
   : release230 ? 'release-2.3.0' : resize ? 'release-2.2.4-resize' : 'release-2.2.4')
 const version = release230 ? '2.3.0' : '2.2.4'
 const prefix = `PDFuck-${version}-Windows`
@@ -126,7 +130,23 @@ async function main() {
   assert.ok(yaml.includes(path.basename(installer)) && yaml.includes(hash(fs.readFileSync(installer), 'sha512', 'base64')))
   const source = JSON.parse(fs.readFileSync(path.join(output, release230 ? 'source/ui.json' : resize ? 'source/results.json' : 'source/results-table-original.json'), 'utf8'))
   const packaged = JSON.parse(fs.readFileSync(path.join(output, release230 ? 'packaged/ui.json' : 'packaged/results.json'), 'utf8'))
-  if (memoryUiRevision) {
+  if (fixedPromptsRevision) {
+    assert.deepEqual(source, {
+      fixedWindows: ['unsaved-close', 'save-as-required', 'confirm', 'secure-storage-notice', 'pdf-password', 'error'],
+      preservesDraft: true, savedSizeIgnored: true, promptMoves: true, longErrorScrolls: true,
+      resizableWindows: ['memory', 'full-review-consent'], darkRtlLarge: true,
+    })
+    assert.deepEqual(packaged, source)
+  } else if (windowResizeRevision) {
+    assert.equal(new Set(source.windows).size, 18)
+    assert.deepEqual(source.anchoredWindows, ['.guide-card', '.inline-annotation', '.visual-reference-preview'])
+    assert.equal(source.combinations, 4)
+    assert.deepEqual(source.edges, ['top', 'left', 'corner'])
+    assert.equal(source.restored, true)
+    assert.equal(source.fitsViewport, true)
+    assert.equal(source.preservesDraft, true)
+    assert.deepEqual(packaged, source)
+  } else if (memoryUiRevision) {
     assert.deepEqual(source, { sampledMemory: true, autoRelease: true, closedSavedTab: true, manualRelease: true,
       dialogInsets: true, combinations: 4, floatingHeaderLabel: true, annotationEdges: 2, longAnnotationScroll: true })
     assert.deepEqual(packaged, source)
@@ -187,6 +207,8 @@ async function main() {
     ...(caret ? { revision: 'pdf-text-caret', caret } : {}),
     ...(annotationKeys ? { revision: 'annotation-list-keyboard', annotationKeys } : {}),
     ...(memoryUiRevision ? { revision: 'memory-management-and-ui' } : {}),
+    ...(windowResizeRevision ? { revision: 'floating-window-resize-and-title' } : {}),
+    ...(fixedPromptsRevision ? { revision: 'fixed-size-prompts' } : {}),
     platform:'Windows x64', buildFilesVerified:bundles.length, installerPayloadVerified:true,
     source, packaged, portable:await portableSmoke(), artifacts }
   fs.writeFileSync(path.join(release, prefix + '-release.json'), JSON.stringify(report, null, 2) + '\n')

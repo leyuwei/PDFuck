@@ -44,7 +44,7 @@ export function AppUpdateDownload() {
   return <div className="modal-backdrop resource-backdrop update-download-backdrop" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape' && !busy) dismiss() }}>
     <div ref={floating.ref} style={floating.style} className="modal resource-download-dialog" role="dialog" aria-modal="true" aria-labelledby="app-update-title">
       <header {...floating.dragHandlers}>
-        <div className="update-download-heading"><h2 id="app-update-title">{ui('updates.title')}</h2><span>{state.version}</span></div>
+        <div className="update-download-heading"><h2 id="app-update-title">{ui('updates.title')}</h2><small dir="ltr">{state.version}</small></div>
         {!ready && <button type="button" className="download-minimize" aria-label={ui('ui.minimizeWindow')} onClick={() => setMinimized(true)}>−</button>}
         <button type="button" autoFocus disabled={busy} aria-label={ui('ui.close')} onClick={dismiss}>×</button>
       </header>

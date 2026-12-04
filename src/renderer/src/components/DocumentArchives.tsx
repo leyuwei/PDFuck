@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { DocumentTabsSnapshot } from '../../../shared/contracts'
 import { deleteDocumentArchive, DOCUMENT_ARCHIVES_KEY, loadDocumentArchives, saveDocumentArchive, type DocumentArchive } from '../lib/document-archives'
 import { t, ui } from '../lib/i18n'
+import { useFloatingWindow } from '../lib/floating-window'
 import './document-archives.css'
 
 export function DocumentArchives({ snapshot, onRestore }: { snapshot: DocumentTabsSnapshot; onRestore(paths: string[]): Promise<string[]> }) {
@@ -9,6 +10,7 @@ export function DocumentArchives({ snapshot, onRestore }: { snapshot: DocumentTa
   const [name, setName] = useState(''), [editing, setEditing] = useState<string>(), [deleting, setDeleting] = useState<string>()
   const [error, setError] = useState(false), [busy, setBusy] = useState(false), [result, setResult] = useState<{ total: number; failed: string[] }>()
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), input = useRef<HTMLInputElement>(null)
+  const floating = useFloatingWindow(open, false, { storageKey: 'pdfuck.document-archives-window.v1' })
   const documents = snapshot.documents.filter(item => item.hasDocument)
   const unsaved = documents.some(item => !item.filePath)
   useEffect(() => { if (open && !busy) input.current?.focus() }, [open, busy])
@@ -30,8 +32,9 @@ export function DocumentArchives({ snapshot, onRestore }: { snapshot: DocumentTa
   }
   return <div className="document-archives" ref={root} onKeyDown={event => { if (open && event.key === 'Escape') { event.stopPropagation(); close() } }}>
     <button type="button" ref={trigger} className="window-manager-heading" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(value => !value)}><span className="windows-glyph" aria-hidden="true" /><span className="button-label">{ui('ui.documentTabs')}</span><em>{snapshot.documents.length}</em></button>
-    {open && <div className="document-archives-popover" role="dialog" aria-labelledby="document-archives-title" aria-busy={busy}>
-      <header><h2 id="document-archives-title">{ui('archives.title')}</h2><button type="button" onClick={close} aria-label={ui('ui.close')}>×</button></header>
+    {open && <div ref={floating.ref} style={floating.style && { ...floating.style, position: 'fixed', maxHeight: 'var(--floating-max-height)' }}
+      className="document-archives-popover" role="dialog" aria-labelledby="document-archives-title" aria-busy={busy}>
+      <header {...floating.dragHandlers}><h2 id="document-archives-title">{ui('archives.title')}</h2><button type="button" onClick={close} aria-label={ui('ui.close')}>×</button></header>
       <div className="document-archives-body">
         <p className="archive-hint">{ui('archives.hint')}</p>
         <form onSubmit={event => { event.preventDefault(); try { setArchives(saveDocumentArchive(name, documents.map(item => item.filePath!).filter(Boolean), editing)); setName(''); setEditing(undefined); setError(false); setResult(undefined) } catch { setError(true) } }}>

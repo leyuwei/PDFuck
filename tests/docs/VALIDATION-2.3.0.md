@@ -177,3 +177,40 @@ node tests/scripts/release-2.2.4-package-check.cjs --2.3.0 --memory-ui
 ```
 
 源码和 Windows 解包成品均通过新增专项。测试覆盖真实内存读数、模拟持续内存压力、手动清理、关闭已保存后台标签页、保留未保存内容、浮窗内边距、四种语言与字号组合中的按钮提示，以及页面对角边缘的批注提示。安装包内嵌应用、201 个构建文件和更新摘要已核对，便携版启动通过。界面报告和截图位于 `tests/output/release-2.3.0-memory-ui`。
+
+## 浮窗缩放与单行标题修订
+
+- 独立浮窗可拖四边和角落，角落提供可见拖柄。已手动调整的尺寸和位置沿用各窗口现有的存储键，在主窗口变窄时会重新限制在可见区域内。新建文档、打印和文档归档也接入同一套调整逻辑。引导卡和依附于页面的预览沿用各自的位置约束，可拖动角落。
+- 主标题保持单行。保留的副标题跟随主标题，空间不足时省略。关闭等操作按钮仍在标题栏内，正文滚动和底部操作区沿用共用布局。
+
+```powershell
+npm run typecheck
+npx --no-install electron-vite build
+node tests/scripts/release-2.3.0-window-resize.cjs
+npx --no-install electron-builder --win --x64 --config.electronDist=node_modules/electron/dist --publish never
+$env:PDFUCK_SMOKE_EXECUTABLE = (Resolve-Path 'release/win-unpacked/PDFuck.exe').Path
+node tests/scripts/release-2.3.0-window-resize.cjs
+Remove-Item Env:PDFUCK_SMOKE_EXECUTABLE
+node tests/scripts/release-2.2.4-package-check.cjs --2.3.0 --window-resize
+```
+
+新增专项覆盖浮窗边缘与角落、保存尺寸、主窗口缩小、批注草稿，以及中文、德文、俄文和阿拉伯文搭配四档字号与深浅主题。界面报告与截图位于 `tests/output/release-2.3.0-window-resize`。
+
+源码与 Windows 解包成品均通过新增专项，覆盖 18 类独立浮窗及 3 类贴附窗口。安装包内嵌应用、201 个构建文件和更新摘要核对通过，便携版已实际启动。
+
+## 提示框尺寸修订
+
+关闭前保存、普通确认、错误提示、另存位置提示、PDF 密码验证和本机安全存储提示使用固定尺寸。窗口仍随内容、字号和视口调整默认布局，长错误信息可滚动。标题栏仍可拖动，历史缩放尺寸不再应用到这些提示框。编辑、管理、预览和长内容窗口继续支持缩放。
+
+```powershell
+npm run typecheck
+npx --no-install electron-vite build
+node tests/scripts/release-2.3.0-fixed-prompts.cjs
+npx --no-install electron-builder --win --x64 --config.electronDist=node_modules/electron/dist --publish never
+$env:PDFUCK_SMOKE_EXECUTABLE = (Resolve-Path 'release/win-unpacked/PDFuck.exe').Path
+node tests/scripts/release-2.3.0-fixed-prompts.cjs
+Remove-Item Env:PDFUCK_SMOKE_EXECUTABLE
+node tests/scripts/release-2.2.4-package-check.cjs --2.3.0 --fixed-prompts
+```
+
+新增专项使用深色主题、阿拉伯语和最大字号实测六类提示框，同时核对关闭取消后批注仍在、错误长文可滚动，以及内存管理和全文审阅须知仍可缩放。界面报告位于 `tests/output/release-2.3.0-fixed-prompts`。

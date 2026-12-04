@@ -2,8 +2,7 @@
 .new-document-button svg, .new-document-dialog svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .new-document-button svg { width: calc(var(--ui-font-body) + 7px); height: calc(var(--ui-font-body) + 7px); }
 .new-document-button .new-document-plus { stroke: var(--titlebar-brand-accent); }
-.new-document-dialog { position: relative; width: min(460px, calc(100vw - 36px)); max-height: calc(100dvh - 130px); overflow: auto; border: 1px solid #dce3ef; border-radius: 18px; background: #fff; color: #182033; box-shadow: 0 20px 70px #10203c40; }
-.new-document-dialog .new-document-choices { padding: var(--floating-content-inset); }
+.new-document-dialog { width: min(460px, calc(100vw - 36px)); border: 1px solid #dce3ef; border-radius: 18px; background: #fff; color: #182033; box-shadow: 0 20px 70px #10203c40; }
 .new-document-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .new-document-choice { display: flex; flex-direction: column; align-items: center; gap: 10px; min-width: 0; padding: 20px 12px 14px; border-radius: 12px; background: var(--theme-accent-faint, #f8fafd); white-space: normal; overflow-wrap: anywhere; text-align: center; }
 .new-document-choice > b { font-size: var(--ui-font-title); }

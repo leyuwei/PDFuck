@@ -39,6 +39,11 @@ export function FeatureGuide({ onClose, onStart, onStep, onAction, ready = true 
   const [compact, setCompact] = useState(false)
   const spotlight = useRef<HTMLDivElement>(null)
   const card = useRef<HTMLDivElement>(null), previousFocus = useRef(document.activeElement as HTMLElement | null)
+  useLayoutEffect(() => {
+    if (!compact || !card.current) return
+    card.current.style.removeProperty('width')
+    card.current.style.removeProperty('height')
+  }, [compact])
   const step = index < 0 ? undefined : GUIDE_STEPS[index]
   const stepRef = useRef(onStep); stepRef.current = onStep
   useEffect(() => { if (step) { stepRef.current(step) } }, [step])
