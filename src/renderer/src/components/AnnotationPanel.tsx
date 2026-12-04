@@ -1,6 +1,6 @@
 import { SidebarCollapseButton } from './SidebarCollapseButton'
 import { useSidebarResize } from '../lib/sidebar-resize'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import type { AnnotationRecord, AnnotationReply, AnnotationReplyStatus } from '../types'
 import { AnnotationIcon } from './AnnotationIcon'
 import { AnnotationContent, AiAnnotationBadge } from './AnnotationContent'
@@ -10,6 +10,7 @@ import { t as message, ui, useInterfaceLanguage, type TranslationKey } from '../
 import { annotationAuthorPalette, annotationAuthorKey, type AnnotationAuthorColors } from '../lib/annotation-author'
 import { AnnotationAuthorSettings } from './AnnotationAuthorSettings'
 import { quickReply } from '../lib/annotation-style'
+import { isImeCompositionKey, isTextEntryEvent } from '../lib/keyboard-input'
 
 interface Props {
   annotations: AnnotationRecord[]
@@ -46,6 +47,7 @@ function AnnotationRow({ annotation, pageNumber, authorColors, selected, focusTo
   const { markdown } = useAnnotationView()
   const t = ui
   const rowRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLSpanElement>(null)
   const selectedByPointer = useRef(false)
   const [statusOpen, setStatusOpen] = useState(false)
   useEffect(() => {
@@ -59,12 +61,17 @@ function AnnotationRow({ annotation, pageNumber, authorColors, selected, focusTo
   const replyClass = annotation.reply ? ` reply-${annotation.reply.status}` : ''
   const customStyle = { '--annotation-color': annotation.color } as CSSProperties
   const authorStyle = { '--author-bg': authorColors.background, '--author-border': authorColors.border, '--author-text': authorColors.text } as CSSProperties
-  return <div ref={rowRef} className={`annotation-row${selected ? ' selected' : ''}${replyClass}`} style={customStyle} onClick={(event) => { selectedByPointer.current = true; onSelect({ additive: event.metaKey || event.ctrlKey, range: event.shiftKey }) }}>
+  const selectByPointer = (event: MouseEvent) => {
+    if (!rowRef.current?.contains(document.activeElement)) contentRef.current?.focus({ preventScroll: true })
+    selectedByPointer.current = true
+    onSelect({ additive: event.metaKey || event.ctrlKey, range: event.shiftKey })
+  }
+  return <div ref={rowRef} className={`annotation-row${selected ? ' selected' : ''}${replyClass}`} style={customStyle} onClick={selectByPointer}>
     <div className={`annotation-meta${statusOpen ? ' status-open' : ''}`} onPointerEnter={(event) => { if (event.pointerType !== 'touch') setStatusOpen(true) }} onPointerLeave={(event) => { if (event.pointerType !== 'touch') setStatusOpen(false) }} onFocus={() => setStatusOpen(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setStatusOpen(false) }} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setStatusOpen(false) } }}>
-      <button type="button" className="annotation-meta-trigger" aria-describedby="annotation-status-hint" aria-expanded={statusOpen} aria-label={`${t('ui.status')} · ${message('annotation.pageLabel', { page: pageNumber })}`} onClick={(event) => { event.stopPropagation(); selectedByPointer.current = true; onSelect({ additive: event.metaKey || event.ctrlKey, range: event.shiftKey }); setStatusOpen(true) }}><span className="annotation-kind-icon"><AnnotationIcon kind={annotation.kind} size={20} />{annotation.aiGenerated && <AiAnnotationBadge />}</span><span>{pageNumber}</span></button>
+      <button type="button" className="annotation-meta-trigger" aria-describedby="annotation-status-hint" aria-expanded={statusOpen} aria-label={`${t('ui.status')} · ${message('annotation.pageLabel', { page: pageNumber })}`} onClick={(event) => { event.stopPropagation(); selectByPointer(event); setStatusOpen(true) }}><span className="annotation-kind-icon"><AnnotationIcon kind={annotation.kind} size={20} />{annotation.aiGenerated && <AiAnnotationBadge />}</span><span>{pageNumber}</span></button>
       <span className="annotation-statuses" role="group" aria-label={t('ui.status')} aria-hidden={!statusOpen}>{QUICK_REPLY.map((item) => <button key={item.status} type="button" tabIndex={statusOpen ? 0 : -1} className={`annotation-status-button ${item.status}${annotation.reply?.status === item.status || (item.status === 'handled' && annotation.reply?.status === 'custom') ? ' active' : ''}`} title={t(item.label)} aria-pressed={annotation.reply?.status === item.status || (item.status === 'handled' && annotation.reply?.status === 'custom')} aria-label={`${t(item.label)} ${message('annotation.pageLabel', { page: pageNumber })}`} onClick={(event) => { event.stopPropagation(); void onReply(annotation.reply?.status === item.status ? undefined : quickReply(item.status)) }}><span>{item.icon}</span></button>)}</span>
     </div>
-    <span className="annotation-content" role="button" tabIndex={0} title={t("ui.contentDoubleClickToEdit")} onDoubleClick={(event) => { event.stopPropagation(); onEdit() }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onEdit() } }}>{showAuthor && annotation.author.trim() && <span className="annotation-author-meta"><b className="annotation-author-badge" style={authorStyle} title={`${t("ui.author")}：${annotation.author}`}><i /><span dir="auto">{annotation.author}</span></b></span>}{singleLine ? <span className="annotation-compact-preview"><AnnotationContent text={annotationContent(annotation, t)} marks={annotation.marks} markdown={markdown} />{annotation.reason && <> · <AnnotationContent text={annotation.reason} markdown={markdown} /></>}{annotation.reply?.status === 'custom' && <> · <AnnotationContent text={annotation.reply.content} marks={annotation.reply.marks} markdown={markdown} /></>}</span> : <><span className="annotation-content-value"><AnnotationContent text={annotationContent(annotation, t)} marks={annotation.marks} markdown={markdown} /></span>{annotation.reason && <span className="annotation-reason" title={annotation.reason}><b>{t("ui.reason")}</b><AnnotationContent text={annotation.reason} markdown={markdown} /></span>}{annotation.reply?.status === 'custom' && <span className="annotation-reply-preview" title={annotation.reply.content}><b>{t("ui.currentReply")}</b><AnnotationContent text={annotation.reply.content} marks={annotation.reply.marks} markdown={markdown} /></span>}</>}</span>
+    <span ref={contentRef} className="annotation-content" role="button" tabIndex={0} title={t("ui.contentDoubleClickToEdit")} onDoubleClick={(event) => { event.stopPropagation(); onEdit() }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onEdit() } }}>{showAuthor && annotation.author.trim() && <span className="annotation-author-meta"><b className="annotation-author-badge" style={authorStyle} title={`${t("ui.author")}：${annotation.author}`}><i /><span dir="auto">{annotation.author}</span></b></span>}{singleLine ? <span className="annotation-compact-preview"><AnnotationContent text={annotationContent(annotation, t)} marks={annotation.marks} markdown={markdown} />{annotation.reason && <> · <AnnotationContent text={annotation.reason} markdown={markdown} /></>}{annotation.reply?.status === 'custom' && <> · <AnnotationContent text={annotation.reply.content} marks={annotation.reply.marks} markdown={markdown} /></>}</span> : <><span className="annotation-content-value"><AnnotationContent text={annotationContent(annotation, t)} marks={annotation.marks} markdown={markdown} /></span>{annotation.reason && <span className="annotation-reason" title={annotation.reason}><b>{t("ui.reason")}</b><AnnotationContent text={annotation.reason} markdown={markdown} /></span>}{annotation.reply?.status === 'custom' && <span className="annotation-reply-preview" title={annotation.reply.content}><b>{t("ui.currentReply")}</b><AnnotationContent text={annotation.reply.content} marks={annotation.reply.marks} markdown={markdown} /></span>}</>}</span>
 
   </div>
 }
@@ -140,6 +147,26 @@ export function AnnotationPanel({ annotations, pageOffset = 0, selectedId, focus
     }
   }
   const selected = annotations.find((annotation) => annotation.id === selectedId)
+  const navigateList = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+    if (!annotations.length || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      isImeCompositionKey(event.nativeEvent) || isTextEntryEvent(event.nativeEvent)) return
+    if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    const rows = event.currentTarget.children
+    const focusedIndex = Array.prototype.indexOf.call(rows, event.target.closest('.annotation-row'))
+    const current = focusedIndex >= 0 ? focusedIndex : annotations.findIndex(({ id }) => id === selectedId)
+    const down = event.key === 'ArrowDown'
+    const last = annotations.length - 1
+    const next = current < 0 ? (down ? 0 : last) : Math.max(0, Math.min(last, current + (down ? 1 : -1)))
+    const annotation = annotations[next]
+    if (next === current && annotation.id === selectedId) return
+
+    rows[next]?.querySelector<HTMLElement>('.annotation-content')?.focus({ preventScroll: true })
+    onSelect(annotation)
+  }
   const counts = annotationSummary(annotations)
   const statuses: Array<{ status: AnnotationSummaryStatus; label: TranslationKey }> = [
     { status: 'unreplied', label: "ui.unprocessed" }, { status: 'handled', label: "ui.resolved" }, { status: 'thinking', label: "ui.reviewLater" }, { status: 'declined', label: "ui.wonTFix" }
@@ -155,7 +182,8 @@ export function AnnotationPanel({ annotations, pageOffset = 0, selectedId, focus
     <section className={`annotation-summary${summaryCollapsed ? ' collapsed' : ''}`}><header><div><b>{t("ui.replySummary")}</b><small>{message('annotation.count', { count: annotations.length })}</small></div><button type="button" onClick={() => setSummaryCollapsed((value) => !value)} aria-expanded={!summaryCollapsed} aria-label={t(summaryCollapsed ? "ui.expandReplySummary" : "ui.collapseReplySummary")} title={t(summaryCollapsed ? "ui.expandSummary" : "ui.collapseSummary")}>{summaryCollapsed ? '⌄' : '⌃'}</button></header>{!summaryCollapsed && <div className="annotation-summary-grid">{statuses.map((item) => <button type="button" key={item.status} className={item.status} disabled={!counts[item.status]} onClick={() => jumpToStatus(item.status)} title={counts[item.status] ? message('annotation.jumpToFirst', { status: t(item.label) }) : message('annotation.noneForStatus', { status: t(item.label) })}><b>{counts[item.status]}</b><span>{t(item.label)}</span></button>)}</div>}</section>
     {annotations.length > 0 && <p className="annotation-status-hint" id="annotation-status-hint">{t("ui.annotationStatusHint")}</p>}
     <div className="annotation-header"><span>{t("ui.page")}</span><span>{t("ui.contentDoubleClickToEdit")}</span></div>
-    <div className={`annotation-list${dragRange ? ' range-selecting' : ''}`} onPointerDown={beginRange} onPointerMove={moveRange}
+    <div className={`annotation-list${dragRange ? ' range-selecting' : ''}`} role="group" aria-label={t("ui.annotationList")} tabIndex={annotations.length ? 0 : undefined}
+      onKeyDown={navigateList} onPointerDown={beginRange} onPointerMove={moveRange}
       onPointerUp={event => finishRange(event, true)} onPointerCancel={event => finishRange(event, false)} onLostPointerCapture={event => finishRange(event, false)}
       onPointerLeave={() => { if (!drag.current?.selecting) drag.current = undefined }}
       onClickCapture={event => { if (suppressClick.current && event.detail) { suppressClick.current = false; event.stopPropagation(); event.preventDefault() } }}>{annotations.length ? annotations.map((annotation, index) => <AnnotationRow key={annotation.id} annotation={annotation} pageNumber={annotation.pageIndex + pageOffset + 1} authorColors={authorPalette.get(annotationAuthorKey(annotation.author))!} focusToken={annotation.id === selectedId ? focusToken : undefined} selected={dragRange ? index >= dragRange[0] && index <= dragRange[1] : selectedSet.has(annotation.id) || annotation.id === selectedId} showAuthor={showAnnotationAuthors} singleLine={singleLine} onSelect={(options) => onSelect(annotation, options)} onEdit={() => onEdit(annotation)} onReply={(reply) => onReply(annotation.id, reply)} />) : <div className="empty-list">{t("ui.noAnnotationsYet")}<br /><small>{t("ui.selectTextOnThePageToStartAnnotating")}</small></div>}</div>

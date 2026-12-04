@@ -1,7 +1,9 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { AiRequest, DesktopApi, DetachedPdfDocument, DetachedWindowPosition, ExportRequest, PdfPasswordUpdate, PrintPdfRequest, ReadingPosition, SavePdfRequest, WindowDocumentState } from '../shared/contracts'
 
 const api: DesktopApi = {
+  memorySnapshot: () => ipcRenderer.invoke('app:memory'),
+  releaseInactiveMemory: () => webFrame.clearCache(),
   updateState:()=>ipcRenderer.invoke('app:update-state'),
   cacheInventory:()=>ipcRenderer.invoke('cache:inventory'),
   removeCachedItems:ids=>ipcRenderer.invoke('cache:remove',ids),

@@ -846,6 +846,16 @@ app.whenReady().then(async () => {
   }
   await clearQueuedRuntimeCaches(app.getPath('userData'), app.getPath('sessionData')).catch(error => console.warn('Runtime cache cleanup deferred.', error))
   void refreshMacPdfAssociation()
+  ipcMain.handle('app:memory', event => {
+    requireMainWindow(event.sender)
+    const system = process.getSystemMemoryInfo()
+    const available = system.available ?? (system.free + (process.platform === 'darwin' ? system.purgeable || 0 : 0))
+    return {
+      usedBytes: app.getAppMetrics().reduce((sum, { memory }) => sum + memory.workingSetSize, 0) * 1024,
+      totalBytes: system.total * 1024,
+      availableBytes: Math.min(system.total, available) * 1024,
+    }
+  })
   ipcMain.handle('cache:inventory', async event => {
     requireMainWindow(event.sender)
     const [files, bytes] = await Promise.all([cachedFiles(), event.sender.session.getCacheSize().catch(() => -1)])

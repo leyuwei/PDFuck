@@ -67,5 +67,5 @@ export function InlineAnnotation({ annotation, zoom, markdown, onReply, onEdit, 
 }
 
 export function AnnotationStatusControls({ annotation, onReply }: { annotation: AnnotationRecord; onReply(id: string, reply?: AnnotationReply): void }) {
-  return <div className="inline-annotation-statuses">{STATUSES.filter(item => item.status !== 'unreplied').map(item => <button key={item.status} type="button" className={item.status} aria-pressed={annotation.reply?.status === item.status || item.status === 'handled' && annotation.reply?.status === 'custom'} onDoubleClick={event => event.stopPropagation()} onClick={() => onReply(annotation.id, annotation.reply?.status === item.status ? undefined : quickReply(item.status))}><i aria-hidden="true">{item.icon}</i>{ui(item.label)}</button>)}</div>
+  return <div className="inline-annotation-statuses">{STATUSES.filter(item => item.status !== 'unreplied').map(item => <button key={item.status} type="button" className={item.status} aria-pressed={annotation.reply?.status === item.status || item.status === 'handled' && annotation.reply?.status === 'custom'} onDoubleClick={event => event.stopPropagation()} onClick={() => onReply(annotation.id, annotation.reply?.status === item.status ? undefined : quickReply(item.status))}><i aria-hidden="true">{item.icon}</i><span className="button-label">{ui(item.label)}</span></button>)}</div>
 }

@@ -108,3 +108,72 @@ node tests/scripts/release-2.2.4-package-check.cjs --2.3.0 --floating --annotati
 ```
 
 源码与 Windows 解包成品各通过 6 组批注建议布局、6 次返回并保留草稿和 6 次重新进入。另验收 14 类浮窗，其中 11 类带操作区的窗口通过间距测量。安装包内嵌应用和更新摘要已复核，便携版已实际启动。长原文由测试脚本生成。截图和对话框单测对照位于 `tests/output/release-2.3.0-annotation`。本轮清理了临时 Git worktree，历史回归报告仍保存在主工作目录。
+
+## PDF 文字光标修订
+
+点击文字放置光标后，左右键按字符移动，上下键沿行移动。连续上下移动会保留目标横坐标，遇到较短的行会先停在该行末尾。鼠标拖选及双击选词后，左右键收起选区并定位到对应端点。Shift 与方向键可扩选，已有的复制快捷键仍可用。用可横向与纵向滚动的三页合成 PDF 验证四个方向键、跨页拖选、复制和无光标时的滚动。
+
+```powershell
+node tests/scripts/run-vitest.cjs run tests/unit/renderer/src/lib/text-layout.test.ts -t 'moves vertically|skips fragments'
+npm run typecheck
+npx --no-install electron-vite build
+node tests/scripts/release-2.3.0-pdf-caret-ui.cjs
+node tests/scripts/release-2.3.0-table.cjs
+node tests/scripts/release-2.2.0-visual-references-ui.cjs
+node tests/scripts/release-2.3.0-ui.cjs
+npx --no-install electron-builder --win --x64 --config.electronDist=node_modules/electron/dist --publish never
+$env:PDFUCK_SMOKE_EXECUTABLE = (Resolve-Path 'release/win-unpacked/PDFuck.exe').Path
+node tests/scripts/release-2.3.0-pdf-caret-ui.cjs
+node tests/scripts/release-2.3.0-ui.cjs
+Remove-Item Env:PDFUCK_SMOKE_EXECUTABLE
+node tests/scripts/release-2.2.4-package-check.cjs --2.3.0 --caret
+```
+
+旧版 Windows 包可复现下方向键无法移动光标。两项新增文字布局测试、31 项图表与选区单测、24 组续表拖选和图表引用界面回归通过。文字布局全文件有 7 项失败，在修改前的源码快照上也出现这 7 项。早期跨页脚本在 Windows 使用 `Meta+C`，新脚本按平台选择复制快捷键，并实测跨页拖选后的光标定位。键盘操作记录位于 `tests/output/release-2.3.0-caret`。
+
+Windows x64 源码构建及解包成品均通过键盘专项。安装包的内嵌应用、201 个构建文件和更新摘要比对通过，未签名便携版已实际启动。安装包和便携版的 SHA-256 位于 `release/PDFuck-2.3.0-Windows-SHA256SUMS.txt`。
+
+## 批注列表键盘修订
+
+点击批注行或用 Tab 聚焦列表后，上下键切换到相邻批注，焦点、列表选中项和 PDF 定位同步更新。到达首尾时停在当前条目。聚焦批注内容时可按 Enter 打开编辑，编辑区中的方向键沿用文字输入行为。
+
+使用两页含 12 条批注的合成 PDF 验证。旧版从第一条按下方向键时仍停留在第一条。批注面板单测覆盖双击打开编辑，以及鼠标选中时保持列表位置。脚本记录保存在 `tests/output/release-2.3.0-annotation-keys`。
+
+```powershell
+npm run typecheck
+node tests/scripts/run-vitest.cjs run tests/unit/renderer/src/components/AnnotationPanel.test.tsx
+npx --no-install electron-vite build
+node tests/scripts/release-2.3.0-annotation-keys.cjs
+node tests/scripts/release-2.3.0-annotation-layout.cjs
+node tests/scripts/release-2.3.0-pdf-caret-ui.cjs
+node tests/scripts/release-2.3.0-ui.cjs
+npx --no-install electron-builder --win --x64 --config.electronDist=node_modules/electron/dist --publish never
+$env:PDFUCK_SMOKE_EXECUTABLE = (Resolve-Path 'release/win-unpacked/PDFuck.exe').Path
+node tests/scripts/release-2.3.0-annotation-keys.cjs
+node tests/scripts/release-2.3.0-annotation-layout.cjs
+node tests/scripts/release-2.3.0-pdf-caret-ui.cjs
+node tests/scripts/release-2.3.0-ui.cjs
+Remove-Item Env:PDFUCK_SMOKE_EXECUTABLE
+node tests/scripts/release-2.2.4-package-check.cjs --2.3.0 --annotation --caret --annotation-keys
+```
+
+源码和 Windows 解包成品通过上述四个界面脚本。额外从历史界面脚本单独重跑了批注列表部分，正反向拖选、列表自动滚动、跨页删除、撤销及重做通过。安装包内嵌应用、201 个构建文件和更新摘要已核对，便携版启动通过。安装版和便携版均为未签名的 Windows x64 构建。
+
+## 内存管理与界面边界修订
+
+- 导航栏内存环按应用进程工作集的估算值显示占设备物理内存比例，每 5 秒采样一次。持续偏高时清理闲置渲染缓存，自动清理之间至少间隔两分钟。可以手动清理，或主动关闭已保存的后台标签页。当前标签页、未保存文档和正在处理的文档继续打开。
+- 内存管理浮窗复用共用标题栏和滚动区，内容与固定底栏使用 16 CSS 像素的左右内边距，底栏按钮距滚动区域至少 12 CSS 像素。
+- 按钮标签超宽时使用单行省略，悬浮提示显示完整文字。批注提示在 PDF 页面与阅读视图的可见交集里定位，长内容可滚动。
+
+```powershell
+npm run typecheck
+npx --no-install electron-vite build
+node tests/scripts/release-2.3.0-memory-ui.cjs
+npx --no-install electron-builder --win --x64 --config.electronDist=node_modules/electron/dist --publish never
+$env:PDFUCK_SMOKE_EXECUTABLE = (Resolve-Path 'release/win-unpacked/PDFuck.exe').Path
+node tests/scripts/release-2.3.0-memory-ui.cjs
+Remove-Item Env:PDFUCK_SMOKE_EXECUTABLE
+node tests/scripts/release-2.2.4-package-check.cjs --2.3.0 --memory-ui
+```
+
+源码和 Windows 解包成品均通过新增专项。测试覆盖真实内存读数、模拟持续内存压力、手动清理、关闭已保存后台标签页、保留未保存内容、浮窗内边距、四种语言与字号组合中的按钮提示，以及页面对角边缘的批注提示。安装包内嵌应用、201 个构建文件和更新摘要已核对，便携版启动通过。界面报告和截图位于 `tests/output/release-2.3.0-memory-ui`。

@@ -366,7 +366,7 @@
 .app-shell .language-picker-options { position: static; margin-top: 5px; }
 .feature-guide .language-picker-options { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: none; }
 
-.app-button-hint { position: fixed; z-index: 10000; pointer-events: none; transform: translateX(-50%); max-width: min(320px, calc(100vw - 24px)); padding: 7px 11px; border-radius: 8px; background: #202b46f2; color: #fff; box-shadow: 0 4px 18px #0003; font: 12px/1.5 system-ui,sans-serif; overflow-wrap: anywhere; }
+.app-button-hint { position: fixed; z-index: 10000; pointer-events: none; transform: translateX(-50%); max-width: min(320px, calc(100vw - 24px)); max-height: calc(100vh - 16px); overflow: hidden; padding: 7px 11px; border-radius: 8px; background: #202b46f2; color: #fff; box-shadow: 0 4px 18px #0003; font: var(--ui-font-small)/1.5 system-ui,sans-serif; overflow-wrap: anywhere; }
 .app-button-hint.theme-dark { background: color-mix(in srgb, var(--theme-accent-soft) 94.9%, transparent); color: #182235; }
 .md-tooltip { display: none; }
 .app-shell .scroll-page-hint { background: rgb(248 250 255 / 58%); backdrop-filter: blur(8px); }

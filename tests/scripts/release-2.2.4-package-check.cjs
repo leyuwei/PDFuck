@@ -15,7 +15,11 @@ const resize = process.argv.includes('--resize')
 const release230 = process.argv.includes('--2.3.0')
 const floatingRevision = release230 && process.argv.includes('--floating')
 const annotationRevision = release230 && process.argv.includes('--annotation')
-const output = path.join(root, 'tests/output', release230 ? 'release-2.3.0' : resize ? 'release-2.2.4-resize' : 'release-2.2.4')
+const caretRevision = release230 && process.argv.includes('--caret')
+const annotationKeysRevision = release230 && process.argv.includes('--annotation-keys')
+const memoryUiRevision = release230 && process.argv.includes('--memory-ui')
+const output = path.join(root, 'tests/output', memoryUiRevision ? 'release-2.3.0-memory-ui'
+  : release230 ? 'release-2.3.0' : resize ? 'release-2.2.4-resize' : 'release-2.2.4')
 const version = release230 ? '2.3.0' : '2.2.4'
 const prefix = `PDFuck-${version}-Windows`
 const [installer, portable, unpacked, blockmap, update] = [
@@ -122,7 +126,11 @@ async function main() {
   assert.ok(yaml.includes(path.basename(installer)) && yaml.includes(hash(fs.readFileSync(installer), 'sha512', 'base64')))
   const source = JSON.parse(fs.readFileSync(path.join(output, release230 ? 'source/ui.json' : resize ? 'source/results.json' : 'source/results-table-original.json'), 'utf8'))
   const packaged = JSON.parse(fs.readFileSync(path.join(output, release230 ? 'packaged/ui.json' : 'packaged/results.json'), 'utf8'))
-  if (release230) {
+  if (memoryUiRevision) {
+    assert.deepEqual(source, { sampledMemory: true, autoRelease: true, closedSavedTab: true, manualRelease: true,
+      dialogInsets: true, combinations: 4, floatingHeaderLabel: true, annotationEdges: 2, longAnnotationScroll: true })
+    assert.deepEqual(packaged, source)
+  } else if (release230) {
     assert.deepEqual(source, { version, tableDrags:2, layoutCombinations:80, windowButtons:4, insertedBlankPages:2 })
     assert.deepEqual(packaged, source)
   } else if (resize) {
@@ -150,6 +158,25 @@ async function main() {
     assert.deepEqual(annotation, { layouts: 6, suggestionReopens: 6, draftReturns: 6 })
     assert.deepEqual(read('packaged'), annotation)
   }
+  let caret
+  if (caretRevision) {
+    const results = path.join(root, 'tests/output/release-2.3.0-caret')
+    const read = mode => JSON.parse(fs.readFileSync(path.join(results, mode, 'ui.json'), 'utf8'))
+    caret = read('source')
+    assert.deepEqual(caret, {
+      version, directionalCaret: true, shiftSelection: true, copy: true, mouseSelection: true,
+      crossPageSelection: true, viewportScrollingWithoutCaret: true,
+    })
+    assert.deepEqual(read('packaged'), caret)
+  }
+  let annotationKeys
+  if (annotationKeysRevision) {
+    const results = path.join(root, 'tests/output/release-2.3.0-annotation-keys')
+    const read = mode => JSON.parse(fs.readFileSync(path.join(results, mode, 'ui.json'), 'utf8'))
+    annotationKeys = read('source')
+    assert.deepEqual(annotationKeys, { notes: 12, fromPointer: true, fromList: true, endpoints: true, revealsPage: true, opensEditor: true })
+    assert.deepEqual(read('packaged'), annotationKeys)
+  }
   const artifacts = [installer, portable, unpacked, blockmap, update].map((file, index) => {
     const data = fs.readFileSync(file)
     return { file, bytes:data.length, sha256:hash(data), ...binaries[index] }
@@ -157,6 +184,9 @@ async function main() {
   const report = { product:'PDFuck', version, ...(resize ? { revision:'floating-window-resize' } : {}),
     ...(floating ? { revision: 'floating-window-layout', floating } : {}),
     ...(annotation ? { revision: 'annotation-suggestion-layout', annotation } : {}),
+    ...(caret ? { revision: 'pdf-text-caret', caret } : {}),
+    ...(annotationKeys ? { revision: 'annotation-list-keyboard', annotationKeys } : {}),
+    ...(memoryUiRevision ? { revision: 'memory-management-and-ui' } : {}),
     platform:'Windows x64', buildFilesVerified:bundles.length, installerPayloadVerified:true,
     source, packaged, portable:await portableSmoke(), artifacts }
   fs.writeFileSync(path.join(release, prefix + '-release.json'), JSON.stringify(report, null, 2) + '\n')

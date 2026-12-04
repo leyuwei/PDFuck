@@ -36,7 +36,7 @@ describe('AnnotationPanel AI suggestion trigger', () => {
     const originalScroll = HTMLElement.prototype.scrollIntoView
     HTMLElement.prototype.scrollIntoView = scroll
     const item = { ...annotation, reason: 'Reason text', reply: { status: 'custom' as const, content: 'Reply text' } }
-    const render = async (selectedId?: string) => act(async () => root.render(<AnnotationPanel collapsed={false} annotationAuthor="PDFuck" showAnnotationAuthors={false} theme="light" accent="#5575de" annotations={[item]} selectedId={selectedId} onAuthorSettings={() => undefined} onToggle={() => undefined} onSelect={() => undefined} onEdit={onEdit} onReply={async () => undefined} onDelete={() => undefined} />))
+    const render = async (selectedId?: string) => act(async () => root.render(<AnnotationPanel collapsed={false} annotationAuthor="PDFuck" showAnnotationAuthors={false} theme="light" accent="#5575de" annotations={[item]} selectedId={selectedId} focusToken={1} onAuthorSettings={() => undefined} onToggle={() => undefined} onSelect={() => undefined} onEdit={onEdit} onReply={async () => undefined} onDelete={() => undefined} />))
     try {
       await render()
       for (const selector of ['.annotation-content-value', '.annotation-reply-preview', '.annotation-reason']) {

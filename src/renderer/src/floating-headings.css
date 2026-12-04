@@ -144,6 +144,10 @@
   > .window-scroll-body > .modal-actions { margin: var(--floating-content-inset) 0 0; padding: 0; }
 
 /* Keep actions clear of the scroll edge even when the content is clipped. */
+.scroll-window > .window-scroll-body + :is(footer, .modal-actions) {
+  padding-inline: var(--floating-content-inset);
+  padding-block-end: var(--floating-content-inset);
+}
 .scroll-window > .window-scroll-body + :is(footer, .modal-actions),
 .scroll-window:is(.page-manager-dialog, .shape-creator-modal, .drawing-board-window) > .window-scroll-body > footer,
 .print-options-dialog > .print-dialog-actions,

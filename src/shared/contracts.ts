@@ -277,7 +277,15 @@ export interface AiResponse {
   body: string
 }
 
+export interface MemorySnapshot {
+  usedBytes: number
+  totalBytes: number
+  availableBytes: number
+}
+
 export interface DesktopApi {
+  memorySnapshot(): Promise<MemorySnapshot>
+  releaseInactiveMemory(): void
   updateState():Promise<AppUpdateState|undefined>
   cacheInventory(): Promise<import('./cache').CacheEntry[]>
   removeCachedItems(ids: string[]): Promise<import('./cache').CacheRemoval>

@@ -1,4 +1,5 @@
 import { cacheMessages } from './cache-messages'
+import { memoryMessages } from './memory-messages'
 import { updateMessages } from './update-messages'
 import { interactionMessages } from './interaction-messages'
 import { guideMessages } from './guide-messages'
@@ -19,6 +20,7 @@ export const messages = {
   ...guideMessages,
   ...largePdfMessages,
   ...cacheMessages,
+  ...memoryMessages,
   'pdf.largeReadOnly': { zh: '大文件阅读模式', en: 'Large PDF reading mode', ja: '大容量 PDF 閲覧モード', ru: 'Режим чтения больших PDF', es: 'Lectura de PDF grandes', fr: 'Lecture des PDF volumineux', de: 'Lesemodus für große PDFs', pt: 'Leitura de PDFs grandes', ko: '대용량 PDF 읽기 모드', ar: 'وضع قراءة ملفات PDF الكبيرة' },
   'pdf.largeReadOnlyHint': { zh: '按需加载页面。可阅读、搜索和浏览故事板，编辑、导出和打印暂不可用。', en: 'Pages load on demand. You can read, search and browse thumbnails. Editing, exporting and printing are unavailable.', ja: 'ページを必要に応じて読み込みます。閲覧、検索、サムネイル表示が可能です。編集、書き出し、印刷はできません。', ru: 'Страницы загружаются по мере необходимости. Доступны чтение, поиск и просмотр миниатюр. Редактирование, экспорт и печать недоступны.', es: 'Las páginas se cargan bajo demanda. Puedes leer, buscar y ver miniaturas. La edición, la exportación y la impresión no están disponibles.', fr: 'Les pages sont chargées à la demande. La lecture, la recherche et les miniatures sont disponibles. La modification, l’exportation et l’impression sont indisponibles.', de: 'Seiten werden bei Bedarf geladen. Lesen, Suchen und Miniaturansichten sind verfügbar. Bearbeiten, Exportieren und Drucken sind nicht verfügbar.', pt: 'As páginas são carregadas sob demanda. É possível ler, pesquisar e ver miniaturas. Edição, exportação e impressão estão indisponíveis.', ko: '필요한 페이지를 불러옵니다. 읽기, 검색, 미리 보기를 사용할 수 있습니다. 편집, 내보내기, 인쇄는 사용할 수 없습니다.', ar: 'تُحمّل الصفحات عند الحاجة. يمكنك القراءة والبحث وتصفح الصور المصغرة. التعديل والتصدير والطباعة غير متاحة.' },
   'pdf.largeOpening': { zh: '正在读取 PDF 页索引…', en: 'Reading the PDF page index…', ja: 'PDF のページ索引を読み込み中…', ru: 'Чтение указателя страниц PDF…', es: 'Leyendo el índice de páginas del PDF…', fr: 'Lecture de l’index des pages du PDF…', de: 'PDF-Seitenindex wird gelesen…', pt: 'Lendo o índice de páginas do PDF…', ko: 'PDF 페이지 색인을 읽는 중…', ar: 'جارٍ قراءة فهرس صفحات PDF…' },

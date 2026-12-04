@@ -132,6 +132,25 @@ export function moveTextPosition(words: WordBox[], position: TextPosition, direc
   return { wordIndex, offset }
 }
 
+export function moveTextPositionByLine(words: WordBox[], position: TextPosition, direction: -1 | 1, x: number): TextPosition {
+  const current = words[position.wordIndex]
+  if (!current) return position
+  const baseline = (word: WordBox) => word.baselineY ?? word.rect.y + word.rect.height * .8
+  const currentBaseline = baseline(current)
+  const distance = (word: WordBox) => (baseline(word) - currentBaseline) * direction
+  const candidates = words.filter(word => {
+    if (word.tableCell !== current.tableCell || word.visualRegion !== current.visualRegion || word.rotated !== current.rotated) return false
+    if (current.tableCell === undefined && current.visualRegion === undefined && current.column !== undefined &&
+      !current.columnAmbiguous && word.column !== undefined && !word.columnAmbiguous && current.column !== word.column) return false
+    return distance(word) > Math.min(current.rect.height, word.rect.height) * .45
+  })
+  const nearest = candidates.reduce<WordBox | undefined>((best, word) => !best || distance(word) < distance(best) ? word : best, undefined)
+  if (!nearest) return position
+  const row = candidates.filter(word => Math.abs(baseline(word) - baseline(nearest)) <= Math.min(word.rect.height, nearest.rect.height) * .45)
+  const caret = textCaretAtPoint(row, { x, y: nearest.rect.y + nearest.rect.height / 2 })
+  return caret ? { wordIndex: words.indexOf(row[caret.wordIndex]), offset: caret.offset } : position
+}
+
 function comparePosition(a: TextPosition, b: TextPosition): number {
   return a.wordIndex === b.wordIndex ? a.offset - b.offset : a.wordIndex - b.wordIndex
 }

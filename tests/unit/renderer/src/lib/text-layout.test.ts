@@ -1,8 +1,34 @@
 import { describe, expect, it } from 'vitest'
 import type { TextItem, TextStyle } from 'pdfjs-dist/types/src/display/api'
-import { fitTextAdvances, insertionPointAt, moveTextPosition, textCaretAtPoint, textItemsToEditableRegions, textItemsToWordBoxes, textSelectionBetween, textSelectionForQuery } from '../../../../../src/renderer/src/lib/text-layout'
+import { fitTextAdvances, insertionPointAt, moveTextPosition, moveTextPositionByLine, textCaretAtPoint, textItemsToEditableRegions, textItemsToWordBoxes, textSelectionBetween, textSelectionForQuery, type WordBox } from '../../../../../src/renderer/src/lib/text-layout'
 
 describe('PDF text layout', () => {
+  it('moves vertically past a short line using the same horizontal target', () => {
+    const words: WordBox[] = [
+      { text: 'ABCD', order: 0, rect: { x: 20, y: 20, width: 40, height: 12 }, baselineY: 29 },
+      { text: 'X', order: 1, rect: { x: 20, y: 40, width: 10, height: 12 }, baselineY: 49 },
+      { text: 'EFGH', order: 2, rect: { x: 20, y: 60, width: 40, height: 12 }, baselineY: 69 },
+    ]
+    const start = { wordIndex: 0, offset: 3 }
+    expect(moveTextPositionByLine(words, start, -1, 50)).toEqual(start)
+    const short = moveTextPositionByLine(words, start, 1, 50)
+    expect(short).toEqual({ wordIndex: 1, offset: 1 })
+    expect(moveTextPositionByLine(words, short, 1, 50)).toEqual({ wordIndex: 2, offset: 3 })
+  })
+
+  it('skips fragments on the same baseline and excludes neighboring text regions', () => {
+    const word = (order: number, x: number, y: number, flow: Partial<WordBox> = {}): WordBox => ({
+      text: 'AB', order, rect: { x, y, width: 20, height: 12 }, baselineY: y + 9, ...flow,
+    })
+    const words = [
+      word(0, 20, 20, { column: 0 }), word(1, 45, 22, { column: 0 }),
+      word(2, 130, 30, { column: 1 }), word(3, 20, 32, { tableCell: 1 }),
+      word(4, 20, 34, { visualRegion: 1 }), word(5, 22, 40, { column: 0 }),
+    ]
+    expect(moveTextPositionByLine(words, { wordIndex: 0, offset: 1 }, 1, 31)).toEqual({ wordIndex: 5, offset: 1 })
+    expect(moveTextPositionByLine(words, { wordIndex: 3, offset: 1 }, 1, 31)).toEqual({ wordIndex: 3, offset: 1 })
+  })
+
   it('selects Arabic words and partial characters from right to left with positive highlight widths', () => {
     const items = [
       { str: 'قراءة', dir: 'rtl', width: 50, height: 12, transform: [12, 0, 0, 12, 150, 700], fontName: 'f1' },

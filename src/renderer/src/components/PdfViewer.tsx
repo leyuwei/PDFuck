@@ -35,10 +35,12 @@ import { adjustCropRect, protectCropBounds, type CropHandle } from '../lib/crop-
 import { saveCropMargin, useCropMargin } from '../lib/crop-preferences'
 import { captureZoomAnchor, ZoomScrollAnchor, type ZoomAnchor } from './ZoomScrollAnchor'
 import { imageRotationForPointer, moveImageRect, resizeImageRect, rotateImageVector, rotatedImageBounds, type ImageResizeHandle } from '../lib/image-geometry'
-import { caretForTextPosition, insertionPointAt, moveTextPosition, textCaretAtPoint, textItemsToEditableRegions, textItemsToWordBoxes, textSelectionBetween, textSelectionForQuery, type PdfFontDetails, type TextCaret, type TextPosition, type WordBox } from '../lib/text-layout'
+import { caretForTextPosition, insertionPointAt, moveTextPosition, moveTextPositionByLine, textCaretAtPoint, textItemsToEditableRegions, textItemsToWordBoxes, textSelectionBetween, textSelectionForQuery, type PdfFontDetails, type TextPosition, type WordBox } from '../lib/text-layout'
+import { isImeCompositionKey } from '../lib/keyboard-input'
 import { selectionTextItems } from '../lib/selection-text-items'
 import { canvasOutputScale, singlePageWheelDecision, virtualPageSpacerHeight, wheelZoom } from '../lib/rendering'
 import { AnnotationIcon } from './AnnotationIcon'
+import { AnnotationHoverHint } from './AnnotationHoverHint'
 import { sampleCanvasRegionColors } from '../lib/page-text-color'
 import { pageTextCaretOffsetAt, pageTextPreservesStyle, pageTextRegionHasReplacement } from '../lib/page-text-edit'
 import { nativeTextFont } from '../lib/native-page-text'
@@ -129,6 +131,9 @@ interface ViewerProps {
   onInsight(kind: 'visual' | 'citation' | 'grammar' | 'abbreviation', hits: InsightHit[] | CitationLink[] | GrammarIssue[], notice?: string): void
 }
 
+interface PageTextPosition { pageIndex: number; position: TextPosition }
+interface PdfCaretRange { anchor: PageTextPosition; focus: PageTextPosition; preferredX?: number }
+
 interface PageProps {
   initialSize?: { width: number; height: number }
   rangeSource?: PdfRangeSource
@@ -155,7 +160,9 @@ interface PageProps {
   activePage: boolean
   annotationMode: boolean
   onAction(action: CanvasAction): void | Promise<void | boolean>
-  onSelectionChange(selection?: TextSelection): void
+  onSelectionChange(selection?: TextSelection, anchor?: TextPosition, focus?: TextPosition): void
+  caretPosition?: TextPosition
+  onTextKeyDown(event: React.KeyboardEvent): void
   onTextMap(pageIndex: number, words: WordBox[], visuals: PageVisual[]): void
   onCrossSelectionStart(pageIndex: number, position?: TextPosition, extend?: boolean): void
   onCrossSelectionMove(pageIndex: number, clientX: number, clientY: number): void
@@ -200,14 +207,6 @@ interface PageProps {
 
 function insertionPoint(words: WordBox[], point: PdfPoint): PdfPoint {
   return insertionPointAt(words, point)
-}
-
-function selectionFromRange(words: WordBox[], first: number, last: number): TextSelection | undefined {
-  if (first < 0 || last < 0) return undefined
-  const start = Math.min(first, last), end = Math.max(first, last)
-  const lastWord = words[end]
-  if (!words[start] || !lastWord) return undefined
-  return textSelectionBetween(words, { wordIndex: start, offset: 0 }, { wordIndex: end, offset: Array.from(lastWord.text).length })
 }
 
 function openSelectionPolish() {
@@ -255,6 +254,15 @@ function InsertionMarker({ width, height }: { width: number; height: number }) {
 
 function AnnotationOverlay({ annotation, zoom, focused, focusToken, suppressHint, onMove, onSelect, onEdit, onContext }: { annotation: AnnotationRecord; zoom: number; focused: boolean; focusToken: number; suppressHint: boolean; onMove(id: string, dx: number, dy: number): void; onSelect(annotation: AnnotationRecord, options?: { additive?: boolean; range?: boolean }): void; onEdit(annotation: AnnotationRecord): void; onContext(annotation: AnnotationRecord, clientX: number, clientY: number): void }) {
   const [hint, setHint] = useState(false)
+  const anchor = useRef<HTMLDivElement>(null)
+  const closeHint = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(closeHint.current), [])
+  const showHint = () => { window.clearTimeout(closeHint.current); setHint(true) }
+  const hideHint = () => {
+    window.clearTimeout(closeHint.current)
+    closeHint.current = window.setTimeout(() => setHint(false), 150)
+  }
+  const showContent = hint && !suppressHint && Boolean(annotation.content)
   const bounds = rectUnion(annotation.rects)
   const drag = useRef<{ pointerId: number; x: number; y: number } | null>(null)
   const note = annotation.kind === 'note'
@@ -263,15 +271,18 @@ function AnnotationOverlay({ annotation, zoom, focused, focusToken, suppressHint
     left: bounds.x * zoom, top: bounds.y * zoom, '--annotation-color': annotation.color,
     ...(!note && { width: Math.max(8, bounds.width * zoom), height: Math.max(8, bounds.height * zoom) })
   } as CSSProperties
-  return <div
+  return <div ref={anchor}
     className={`annotation-hit ${markup ? 'markup' : 'point'} annotation-${annotation.kind}${focused ? ' focused' : ''}`}
     style={style}
     data-annotation-id={annotation.id}
-    onPointerEnter={() => setHint(true)} onPointerLeave={() => setHint(false)}
-    onFocus={() => setHint(true)} onBlur={() => setHint(false)}
-    aria-describedby={hint && !suppressHint ? `annotation-hint-${annotation.id}` : undefined}
+    onPointerEnter={showHint} onPointerLeave={hideHint}
+    onFocus={showHint} onBlur={hideHint}
+    aria-describedby={showContent ? `annotation-hint-${annotation.id}` : undefined}
     role="button" tabIndex={0} aria-label={annotation.content || (note ? ui('ui.note') : annotation.kind)}
-    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onSelect(annotation) } }}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && showContent) { event.preventDefault(); event.stopPropagation(); setHint(false) }
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onSelect(annotation) }
+    }}
     onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }; onSelect(annotation, { additive: event.metaKey || event.ctrlKey, range: event.shiftKey }); event.currentTarget.setPointerCapture(event.pointerId) }}
     onPointerUp={(event) => {
       event.stopPropagation()
@@ -287,7 +298,7 @@ function AnnotationOverlay({ annotation, zoom, focused, focusToken, suppressHint
     onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); onSelect(annotation); onContext(annotation, event.clientX, event.clientY) }}
   >
     {markup && annotation.rects.map((rect, index) => <span key={index} className="annotation-segment" style={{ left: (rect.x - bounds.x) * zoom, top: (rect.y - bounds.y) * zoom, width: rect.width * zoom, height: rect.height * zoom }} />)}
-    {hint && !suppressHint && annotation.content && <span id={`annotation-hint-${annotation.id}`} role="tooltip" className="annotation-hover-hint" dir="auto"><AnnotationContent text={annotation.content} marks={annotation.marks} markdown={false} /></span>}
+    {showContent && anchor.current && <AnnotationHoverHint anchor={anchor.current} annotation={annotation} onEnter={showHint} onLeave={hideHint} />}
     {annotation.aiGenerated && <span className="annotation-ai-pin"><AiAnnotationBadge /></span>}
     {note && <AnnotationIcon kind="note" />}
     {annotation.kind === 'insert' && <span className="insert-caret" style={{width: bounds.width * zoom, height: bounds.height * zoom}} aria-hidden="true"><InsertionMarker width={bounds.width} height={bounds.height}/></span>}
@@ -705,7 +716,7 @@ function scaledLayoutOverride(override: PageLayoutOverride | undefined, width: n
   }
 }
 
-function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inlineAnnotationId, inlineMode, annotationMarkdown, onInlineClose, onAnnotationReply, document, pageIndex, zoom, renderZoom, tool, annotations, nativeAnnotationIds, focusedAnnotationId, annotationFocusToken, textObjects, imageObjects, imageDraft, imageDraftBusy, editableTextObjects, activePage, annotationMode, onAction, onSelectionChange, onTextMap, onCrossSelectionStart, onCrossSelectionMove, onCrossSelectionEnd, externalSelection, crossSelection, crossSelecting, showSelectionToolbar, selectionCancelToken, onCopyText, translationEnabled, onTranslateSelection, onAnnotationMove, onAnnotationSelect, onAnnotationEdit, onAnnotationColor, onAnnotationDelete, onTextObjectMove, onTextObjectResize, onTextObjectEdit, onTextObjectDelete, onImageEdit, onImageDraftChange, onImageDraftPage, onImageDraftConfirm, onImageDraftCancel, onImageDraftDelete, onSize, onError, onLink, citationHits, visualReferenceIndex, onVisualReference, textFocus, searchOutlines, activeSearchMatch, onRevealSearchRegion, visualFocus, showVisualRegions }: PageProps) {
+function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inlineAnnotationId, inlineMode, annotationMarkdown, onInlineClose, onAnnotationReply, document, pageIndex, zoom, renderZoom, tool, annotations, nativeAnnotationIds, focusedAnnotationId, annotationFocusToken, textObjects, imageObjects, imageDraft, imageDraftBusy, editableTextObjects, activePage, annotationMode, onAction, onSelectionChange, caretPosition, onTextKeyDown, onTextMap, onCrossSelectionStart, onCrossSelectionMove, onCrossSelectionEnd, externalSelection, crossSelection, crossSelecting, showSelectionToolbar, selectionCancelToken, onCopyText, translationEnabled, onTranslateSelection, onAnnotationMove, onAnnotationSelect, onAnnotationEdit, onAnnotationColor, onAnnotationDelete, onTextObjectMove, onTextObjectResize, onTextObjectEdit, onTextObjectDelete, onImageEdit, onImageDraftChange, onImageDraftPage, onImageDraftConfirm, onImageDraftCancel, onImageDraftDelete, onSize, onError, onLink, citationHits, visualReferenceIndex, onVisualReference, textFocus, searchOutlines, activeSearchMatch, onRevealSearchRegion, visualFocus, showVisualRegions }: PageProps) {
   useInterfaceLanguage()
   const documentKey = pdfDocumentKey(document)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -720,8 +731,7 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
   const [textRegions, setTextRegions] = useState<EditableTextRegion[]>([])
   const [pageTextEditor, setPageTextEditor] = useState<{ region: EditableTextRegion; foreground: string; background: string; caretOffset: number }>()
   const [selection, setSelection] = useState<TextSelection>()
-  const [textCaret, setTextCaret] = useState<TextCaret>()
-  const [selectionAnchor, setSelectionAnchor] = useState<TextPosition>()
+  const textCaret = caretPosition && caretForTextPosition(words, caretPosition)
   const [drag, setDrag] = useState<PageDrag>()
   const dragRef = useRef<PageDrag | undefined>(undefined)
   const [cropDraft, setCropDraft] = useState<PdfRect>()
@@ -988,7 +998,7 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
     return () => { if (canvas) canvas.width = canvas.height = 0; page?.cleanup() }
   }, [page])
 
-  useEffect(() => { setMenu(undefined); setTextCaret(undefined); setSelection(undefined); setSelectionAnchor(undefined); changeCropDraft(undefined); setPageTextEditor(undefined); setCitationPopup(undefined); setBoundaryEditing(false); setBoundaryDraft(undefined); setSpanningRegionsDraft(undefined); setNewSpanningRegion(undefined); setDrawingSpanningRegion(false) }, [tool])
+  useEffect(() => { setMenu(undefined); setSelection(undefined); changeCropDraft(undefined); setPageTextEditor(undefined); setCitationPopup(undefined); setBoundaryEditing(false); setBoundaryDraft(undefined); setSpanningRegionsDraft(undefined); setNewSpanningRegion(undefined); setDrawingSpanningRegion(false) }, [tool])
   useEffect(() => { if (!activePage) setPageTextEditor(undefined) }, [activePage])
 
   const pointFor = (event: React.PointerEvent | React.MouseEvent): PdfPoint => {
@@ -1008,13 +1018,13 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
       const position = caret ? { wordIndex: caret.wordIndex, offset: caret.offset } : undefined
       if (!position) {
         onCrossSelectionStart(pageIndex, undefined, event.shiftKey)
-        setSelection(undefined); setTextCaret(undefined); setSelectionAnchor(undefined)
+        setSelection(undefined)
         return
       }
       const next: PageDrag = { start: point, current: point, moved: false, anchor: position }
       dragRef.current = next
       onCrossSelectionStart(pageIndex, position, event.shiftKey)
-      setSelection(undefined); setTextCaret(undefined); setSelectionAnchor(undefined)
+      setSelection(undefined)
     } else if (tool === 'crop' || tool === 'explain_image' || tool === 'add_text') {
       const next: PageDrag = { start: point, current: point, moved: false }
       dragRef.current = next; setDrag(next)
@@ -1056,13 +1066,11 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
     setDrag(undefined)
     if (canSelectText) {
       if (!completed.moved) {
-        setSelection(undefined); onSelectionChange(undefined)
         const caret = textCaretAtPoint(words, completed.current, undefined, pageVisuals.flatMap(v=>v.cells||[]))
-        setTextCaret(caret); setSelectionAnchor(caret ? { wordIndex: caret.wordIndex, offset: caret.offset } : undefined)
         onCrossSelectionEnd(pageIndex, event.clientX, event.clientY, true)
+        setSelection(undefined); onSelectionChange(undefined, caret)
         return
       }
-      setTextCaret(undefined); setSelectionAnchor(undefined)
       onCrossSelectionEnd(pageIndex, event.clientX, event.clientY)
     } else {
       const rect = normalizeRect(completed.start, completed.current)
@@ -1084,18 +1092,20 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
     event.preventDefault()
     if (boundaryEditing) return
     const point = pointFor(event)
-    if (activeSelection?.text) { setTextCaret(undefined); setSelectionAnchor(undefined) }
     setMenu({ x: event.clientX, y: event.clientY, point })
   }
   const handleDoubleClick = (event: React.MouseEvent) => {
     if (!canSelectText) return
     event.preventDefault(); event.stopPropagation()
-    const index = textCaretAtPoint(words,pointFor(event),undefined,pageVisuals.flatMap(v=>v.cells||[]))?.wordIndex ?? -1
-    const selected = selectionFromRange(words, index, index)
-    setTextCaret(undefined); setSelectionAnchor(undefined); setSelection(selected); onSelectionChange(selected)
+    const caret = textCaretAtPoint(words, pointFor(event), undefined, pageVisuals.flatMap(v => v.cells || []))
+    if (!caret) return
+    const anchor = { wordIndex: caret.wordIndex, offset: 0 }
+    const focus = { wordIndex: caret.wordIndex, offset: Array.from(words[caret.wordIndex].text).length }
+    const selected = textSelectionBetween(words, anchor, focus)
+    onSelectionChange(selected, anchor, focus)
   }
   const openAnnotationMenu = (annotation: AnnotationRecord, clientX: number, clientY: number) => {
-    setSelection(undefined); setTextCaret(undefined); setSelectionAnchor(undefined); onSelectionChange(undefined)
+    setSelection(undefined); onSelectionChange(undefined)
     setCitationPopup(undefined)
     setMenu({ x: clientX, y: clientY, point: { x: annotation.rects[0]?.x || 0, y: annotation.rects[0]?.y || 0 }, annotation })
   }
@@ -1120,7 +1130,7 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
   const visibleSpanningRegions = spanningRegionsDraft || layoutOverride?.spanningRegions || []
   const commitLayoutOverride = (value?: PageLayoutOverride) => {
     setBoundaryDraft(undefined); setSpanningRegionsDraft(undefined); setLayoutOverride(value); savePageLayoutOverride(documentKey, pageIndex, value)
-    setSelection(undefined); setTextCaret(undefined); setSelectionAnchor(undefined); onSelectionChange(undefined)
+    setSelection(undefined); onSelectionChange(undefined)
   }
   const commitColumnBoundaries = (values: number[]) => commitLayoutOverride({ ...layoutOverride, columnBoundaries: values })
   const commitSpanningRegions = (values: Array<[number, number]>) => {
@@ -1230,34 +1240,21 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
       const point = last ? (selectedTool === 'insert' ? { x: last.x + last.width, y: last.y + last.height / 2 } : { x: last.x + last.width / 2, y: last.y + last.height / 2 }) : { x: size.width / 2, y: size.height / 2 }
       onAction({ pageIndex, tool: selectedTool, point: selectedTool === 'insert' ? insertionPoint(words, point) : point })
     }
-    setSelection(undefined); onSelectionChange(undefined); setTextCaret(undefined); setSelectionAnchor(undefined)
+    setSelection(undefined); onSelectionChange(undefined)
   }
   const openPageTextEditor = (region: EditableTextRegion, point: PdfPoint) => {
     const colors = sampleCanvasRegionColors(canvasRef.current, region.rect, size)
-    setSelection(undefined); setTextCaret(undefined); setSelectionAnchor(undefined); onSelectionChange(undefined); setMenu(undefined)
+    setSelection(undefined); onSelectionChange(undefined); setMenu(undefined)
     setPageTextEditor({ region, foreground: region.savedBlock ? region.style.color : colors.foreground, background: colors.background, caretOffset: pageTextCaretOffsetAt(region, point) })
   }
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (boundaryEditing && event.key === 'Escape') { event.preventDefault(); setBoundaryEditing(false); setBoundaryDraft(undefined); setSpanningRegionsDraft(undefined); setNewSpanningRegion(undefined); setDrawingSpanningRegion(false); return }
-    if (!canSelectText) return
+    if (!canSelectText || event.target !== event.currentTarget || isImeCompositionKey(event.nativeEvent)) return
     if (event.key === 'Escape') {
-      event.preventDefault(); setSelection(undefined); onSelectionChange(undefined)
-      setSelectionAnchor(textCaret ? { wordIndex: textCaret.wordIndex, offset: textCaret.offset } : undefined); return
+      event.preventDefault(); setSelection(undefined); onSelectionChange(undefined, caretPosition)
+      return
     }
-    if (!textCaret || event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-    event.preventDefault(); event.stopPropagation()
-    const current = { wordIndex: textCaret.wordIndex, offset: textCaret.offset }
-    const next = moveTextPosition(words, current, event.key === 'ArrowLeft' ? -1 : 1)
-    const caret = caretForTextPosition(words, next)
-    if (!caret) return
-    setTextCaret(caret)
-    if (event.shiftKey) {
-      const anchor = selectionAnchor || current
-      const selected = textSelectionBetween(words, anchor, next)
-      setSelectionAnchor(anchor); setSelection(selected); onSelectionChange(selected)
-    } else {
-      setSelectionAnchor(next); setSelection(undefined); onSelectionChange(undefined)
-    }
+    onTextKeyDown(event)
   }
 
   const citationMatches = useMemo(() => renderEligible ? textLinkMatches(words, citationHits) : [], [words, citationHits, renderEligible])
@@ -1328,10 +1325,10 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
       <header><div><small>{ui(citationPopup.hits[0]?.kind === 'abbreviation' ? 'reading.definition' : "ui.linkCitations")}</small><b>{[...new Set(citationPopup.hits.map((hit) => hit.citation))].map((value) => citationPopup.hits[0]?.kind === 'abbreviation' ? value : `[${value}]`).join(' ')}</b></div><button type="button" aria-label={ui(citationPopup.hits[0]?.kind === 'abbreviation' ? "ui.close" : "ui.closeCitationDetails")} title={ui("ui.close")} onClick={() => setCitationPopup(undefined)}>×</button></header>
       <div className="citation-content">
         <div className="citation-reference-list">{citationPopup.hits.map((hit, index) => <p key={`${hit.citation}-${index}`}>{hit.reference}</p>)}</div>
-        <button type="button" className="citation-copy" onClick={() => { onCopyText(citationPopup.hits.map((hit) => hit.reference).join('\n')); setCopiedCitation(true) }}><span aria-hidden="true">▣</span>{copiedCitation ? ui(citationPopup.hits[0]?.kind === 'abbreviation' ? "reading.definitionCopied" : "ui.referenceCopied") : citationPopup.hits[0]?.kind === 'abbreviation' ? ui("reading.copyDefinition") : citationPopup.hits.length > 1 ? ui("ui.copyAllReferences") : ui("ui.copyReference")}</button>
+        <button type="button" className="citation-copy" onClick={() => { onCopyText(citationPopup.hits.map((hit) => hit.reference).join('\n')); setCopiedCitation(true) }}><span aria-hidden="true">▣</span><span className="button-label">{copiedCitation ? ui(citationPopup.hits[0]?.kind === 'abbreviation' ? "reading.definitionCopied" : "ui.referenceCopied") : citationPopup.hits[0]?.kind === 'abbreviation' ? ui("reading.copyDefinition") : citationPopup.hits.length > 1 ? ui("ui.copyAllReferences") : ui("ui.copyReference")}</span></button>
       </div>
     </aside>}
-    {textCaret && <div className="text-caret" style={{ left: textCaret.x * zoom, top: textCaret.y * zoom, height: Math.max(8, textCaret.height * zoom) }} />}
+    {textCaret && !activeSelection && !crossSelecting && <div className="text-caret" style={{ left: textCaret.x * zoom, top: textCaret.y * zoom, height: Math.max(8, textCaret.height * zoom) }} />}
     {drag && !canSelectText && <div className="area-selection" style={{ left: Math.min(drag.start.x, drag.current.x) * zoom, top: Math.min(drag.start.y, drag.current.y) * zoom, width: Math.abs(drag.current.x - drag.start.x) * zoom, height: Math.abs(drag.current.y - drag.start.y) * zoom }} />}
     {tool === 'crop' && cropDraft && <CropDraftOverlay busy={cropBusy} marginMm={cropMarginMm} onMarginChange={saveCropMargin} onSmartCrop={() => void smartCrop()} rect={cropDraft} zoom={zoom} bounds={size} onChange={changeCropDraft} onCancel={() => changeCropDraft(undefined)} onConfirm={() => { onAction({ pageIndex, tool: 'crop', rect: cropDraft }); changeCropDraft(undefined) }} />}
     {imageObjects.filter((image) => image.id !== imageDraft?.id).map((image) => <SavedImageOverlay key={image.id} image={image} zoom={zoom} editable={editableTextObjects && tool !== 'crop'} onEdit={onImageEdit} />)}
@@ -1432,11 +1429,12 @@ export const PdfViewer = forwardRef<ViewerHandle, ViewerProps>(function PdfViewe
     return pages
   }, [citationHits, abbreviations])
   const [pageSelections, setPageSelections] = useState<PageTextSelection[]>([])
+  const [caretRange, setCaretRange] = useState<PdfCaretRange>()
   const [dragPageSelections, setDragPageSelections] = useState<PageTextSelection[]>([])
-  const dragPageSelectionsRef = useRef<PageTextSelection[]>([])
+  const dragSelectionRef = useRef<{ values: PageTextSelection[]; range: PdfCaretRange } | undefined>(undefined)
   const [crossSelecting, setCrossSelecting] = useState(false)
   const crossSelection = useMemo(() => mergePageTextSelections(crossSelecting ? dragPageSelections : pageSelections), [crossSelecting, dragPageSelections, pageSelections])
-  const selectionAnchorRef = useRef<{ pageIndex: number; position: TextPosition } | undefined>(undefined)
+  const selectionAnchorRef = useRef<PageTextPosition | undefined>(undefined)
   const nativeAnnotationIdsRef = useRef({ data, pages: new Map<number, Set<string>>() })
   if (nativeAnnotationIdsRef.current.data !== data) nativeAnnotationIdsRef.current = { data, pages: new Map() }
   const nativeAnnotationIds = nativeAnnotationIdsRef.current.pages
@@ -1474,8 +1472,10 @@ export const PdfViewer = forwardRef<ViewerHandle, ViewerProps>(function PdfViewe
       return { ...current, [index]: size }
     })
   }, [])
-  const updateSelection = useCallback((values: PageTextSelection[]) => {
+  const updateSelection = useCallback((values: PageTextSelection[], range?: PdfCaretRange) => {
     const merged = mergePageTextSelections(values)
+    setCaretRange(range)
+    selectionAnchorRef.current = range?.anchor
     setPageSelections(values)
     if (!values.length) setSelectionCancelToken((token) => token + 1)
     onSelectionChange(values[0]?.pageIndex || 0, merged)
@@ -1490,47 +1490,48 @@ export const PdfViewer = forwardRef<ViewerHandle, ViewerProps>(function PdfViewe
       }
     }
   }, [document, rangeSource])
+  useEffect(() => {
+    setCaretRange(undefined)
+    selectionAnchorRef.current = undefined
+  }, [activeTool, document])
   const beginCrossSelection = useCallback((pageIndex: number, position?: TextPosition, extend = false) => {
-    if (!position) {
-      selectionAnchorRef.current = undefined
-      dragPageSelectionsRef.current = []
-      setCrossSelecting(false)
-      setDragPageSelections([])
-      if (!extend) updateSelection([])
-      return
-    }
-    dragPageSelectionsRef.current = []
-    if (extend && selectionAnchorRef.current) { setCrossSelecting(true); setDragPageSelections([]); return }
-    const next = { pageIndex, position }
-    selectionAnchorRef.current = next
-    setCrossSelecting(true)
+    dragSelectionRef.current = undefined
     setDragPageSelections([])
     if (!extend) updateSelection([])
+    if (!position) {
+      selectionAnchorRef.current = undefined
+      setCrossSelecting(false)
+      return
+    }
+    selectionAnchorRef.current ??= { pageIndex, position }
+    setCrossSelecting(true)
   }, [updateSelection])
-  const calculateCrossSelection = useCallback((clientX: number, clientY: number): PageTextSelection[] | undefined => {
-    const anchor = selectionAnchorRef.current
-    const target = window.document.elementsFromPoint(clientX, clientY).find((element) => element instanceof HTMLElement && element.classList.contains('pdf-page')) as HTMLElement | undefined
-    if (!target) return undefined
-    const targetPageIndex = Number(target.dataset.page)
+  const selectionBetweenPositions = useCallback((anchor: PageTextPosition, targetPageIndex: number, focus?: TextPosition) => {
     const targetWords = wordMapsRef.current.get(targetPageIndex)
-    if (!anchor || !targetWords || !Number.isInteger(targetPageIndex)) return undefined
-    const bounds = target.getBoundingClientRect()
+    if (!targetWords) return undefined
     const anchorWords = wordMapsRef.current.get(anchor.pageIndex)
     const cell=anchorWords?.[anchor.position.wordIndex]?.tableCell
     if(anchor.pageIndex!==targetPageIndex && cell!==undefined && anchorWords) {
       const bounds=anchorWords[anchor.position.wordIndex].tableCellRect!,forward=anchor.pageIndex<targetPageIndex,rtl=anchorWords[anchor.position.wordIndex].rtl
       const edge=textCaretAtPoint(anchorWords,{x:forward!==Boolean(rtl)?bounds.x+bounds.width:bounds.x,y:forward?bounds.y+bounds.height:bounds.y},anchor.position)
-      const selected=edge?textSelectionBetween(anchorWords,anchor.position,edge):undefined
-      return selected?[bindTextSelectionToPage(anchor.pageIndex,selected)]:[]
+      if (!edge) return undefined
+      const selected = textSelectionBetween(anchorWords, anchor.position, edge)
+      return {
+        values: selected ? [bindTextSelectionToPage(anchor.pageIndex, selected)] : [],
+        range: { anchor, focus: { pageIndex: anchor.pageIndex, position: edge } },
+      }
     }
-    let focus: TextPosition | undefined = textCaretAtPoint(targetWords, { x: (clientX - bounds.left) / zoom, y: (clientY - bounds.top) / zoom },anchor.pageIndex===targetPageIndex?anchor.position:undefined)
     if (!focus) return undefined
     const region = anchorWords?.[anchor.position.wordIndex]?.visualRegion
     if (anchor.pageIndex !== targetPageIndex && region !== undefined && anchorWords) {
       const regionIndices = anchorWords.map((word,index) => ({word,index})).filter(({word}) => word.visualRegion === region).map(({index}) => index)
       const forward = anchor.pageIndex < targetPageIndex, edge = forward ? regionIndices.at(-1)! : regionIndices[0]
-      const selected = textSelectionBetween(anchorWords,anchor.position,{wordIndex:edge,offset:forward ? Array.from(anchorWords[edge].text).length : 0})
-      return selected ? [bindTextSelectionToPage(anchor.pageIndex,selected)] : []
+      const position = { wordIndex: edge, offset: forward ? Array.from(anchorWords[edge].text).length : 0 }
+      const selected = textSelectionBetween(anchorWords, anchor.position, position)
+      return {
+        values: selected ? [bindTextSelectionToPage(anchor.pageIndex, selected)] : [],
+        range: { anchor, focus: { pageIndex: anchor.pageIndex, position } },
+      }
     }
     const targetRegion = targetWords[focus.wordIndex].visualRegion
     if (anchor.pageIndex !== targetPageIndex && (targetRegion === -1 || targetRegion === -2)) {
@@ -1555,27 +1556,67 @@ export const PdfViewer = forwardRef<ViewerHandle, ViewerProps>(function PdfViewe
       const selected = anchor.pageIndex === targetPageIndex ? textSelectionBetween(words, start, end) : bodySelectionBetween(words,start,end)
       if (selected) values.push(bindTextSelectionToPage(pageIndex, selected))
     }
-    return values
-  }, [zoom])
+    return { values, range: { anchor, focus: { pageIndex: targetPageIndex, position: focus } } }
+  }, [])
+  const calculateCrossSelection = useCallback((clientX: number, clientY: number) => {
+    const anchor = selectionAnchorRef.current
+    const target = window.document.elementsFromPoint(clientX, clientY).find((element): element is HTMLElement => element instanceof HTMLElement && element.classList.contains('pdf-page'))
+    if (!anchor || !target) return undefined
+    const pageIndex = Number(target.dataset.page)
+    const words = wordMapsRef.current.get(pageIndex)
+    if (!words) return undefined
+    const bounds = target.getBoundingClientRect()
+    const point = { x: (clientX - bounds.left) / zoom, y: (clientY - bounds.top) / zoom }
+    return selectionBetweenPositions(anchor, pageIndex, textCaretAtPoint(words, point, anchor.pageIndex === pageIndex ? anchor.position : undefined))
+  }, [selectionBetweenPositions, zoom])
   const moveCrossSelection = useCallback((_originPageIndex: number, clientX: number, clientY: number) => {
-    const values = calculateCrossSelection(clientX, clientY)
-    if (!values) return
-    dragPageSelectionsRef.current = values
-    setDragPageSelections(values)
+    const selected = calculateCrossSelection(clientX, clientY)
+    if (!selected) return
+    dragSelectionRef.current = selected
+    setDragPageSelections(selected.values)
   }, [calculateCrossSelection])
   const endCrossSelection = useCallback((_originPageIndex: number, clientX: number, clientY: number, cancel = false) => {
-    if (cancel) {
-      dragPageSelectionsRef.current = []
-      setCrossSelecting(false)
-      setDragPageSelections([])
-      return
-    }
-    const values = calculateCrossSelection(clientX, clientY) ?? dragPageSelectionsRef.current
-    dragPageSelectionsRef.current = []
+    const selected = cancel ? undefined : calculateCrossSelection(clientX, clientY) ?? dragSelectionRef.current
+    dragSelectionRef.current = undefined
     setCrossSelecting(false)
     setDragPageSelections([])
-    if (values.length) updateSelection(values)
+    if (selected) updateSelection(selected.values, selected.range)
   }, [calculateCrossSelection, updateSelection])
+
+  const handleTextKeyDown = (event: React.KeyboardEvent) => {
+    if (!caretRange || crossSelecting || event.altKey || event.ctrlKey || event.metaKey) return
+    const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+    if (!horizontal && event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+    event.preventDefault()
+    event.stopPropagation()
+    const { anchor, focus, preferredX } = caretRange
+    const words = wordMapsRef.current.get(focus.pageIndex)
+    const caret = words && caretForTextPosition(words, focus.position)
+    if (!words || !caret) return
+    const backward = event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+    const logicalBackward = horizontal && words[caret.wordIndex].rtl ? !backward : backward
+    const direction = logicalBackward ? -1 : 1
+    const columnX = horizontal ? undefined : preferredX ?? caret.x
+    let next: PageTextPosition
+    if (horizontal && !event.shiftKey && pageSelections.length) {
+      const order = anchor.pageIndex - focus.pageIndex || anchor.position.wordIndex - focus.position.wordIndex || anchor.position.offset - focus.position.offset
+      next = logicalBackward === (order <= 0) ? anchor : focus
+    } else {
+      const position = columnX === undefined
+        ? moveTextPosition(words, focus.position, direction)
+        : moveTextPositionByLine(words, focus.position, direction, columnX)
+      next = { pageIndex: focus.pageIndex, position }
+    }
+    if (event.shiftKey) {
+      const selected = selectionBetweenPositions(anchor, next.pageIndex, next.position)
+      if (selected) updateSelection(selected.values, { ...selected.range, preferredX: columnX })
+    } else {
+      updateSelection([], { anchor: next, focus: next, preferredX: columnX })
+    }
+    if ((event.currentTarget as HTMLElement).dataset.page !== String(next.pageIndex)) {
+      viewportRef.current?.querySelector<HTMLElement>(`.pdf-page[data-page="${next.pageIndex}"]`)?.focus({ preventScroll: true })
+    }
+  }
 
   useLayoutEffect(() => {
     if (wheelFrameRef.current === undefined && wheelAnchorRef.current === undefined) wheelZoomRef.current = zoom
@@ -2229,7 +2270,13 @@ export const PdfViewer = forwardRef<ViewerHandle, ViewerProps>(function PdfViewe
       <div className={`page-stack ${mode}`}>{document && virtualized && visiblePages[0] > 0 && <div className="pdf-page-virtual-spacer" style={{ height: virtualPageSpacerHeight(0, visiblePages[0], sizes, zoom) }} aria-hidden />}{document && (virtualized ? visiblePages : pages).map((pageIndex, index) => <Fragment key={`${document.loadingTask.docId}-${pageIndex}`}>
       {virtualized && index > 0 && pageIndex > visiblePages[index - 1] + 1 && <div className="pdf-page-virtual-spacer" style={{ height: virtualPageSpacerHeight(visiblePages[index - 1] + 1, pageIndex, sizes, zoom) }} aria-hidden />}
       <PdfPage key={`${document.loadingTask.docId}-${pageIndex}`} document={document} pageIndex={pageIndex} initialSize={sizes[pageIndex]} rangeSource={rangeSource} pageBackdrop={props.pageBackdrop} schedulePaint={rangeSource ? scheduleRangePaint : undefined} zoom={zoom} renderZoom={renderZoom} tool={activeTool}
-      annotations={annotations.filter((annotation) => annotation.pageIndex === pageIndex)} nativeAnnotationIds={nativeAnnotationIds.get(pageIndex)} focusedAnnotationId={focusedAnnotationId} annotationFocusToken={annotationFocusToken} onAction={onAction} onSelectionChange={(selection) => updateSelection(selection ? [bindTextSelectionToPage(pageIndex, selection)] : [])} onTextMap={onTextMap} onCrossSelectionStart={beginCrossSelection} onCrossSelectionMove={moveCrossSelection} onCrossSelectionEnd={endCrossSelection} externalSelection={pageSelections.find((selection) => selection.pageIndex === pageIndex)} crossSelection={crossSelection} crossSelecting={crossSelecting} showSelectionToolbar={crossSelection?.segments?.[0]?.pageIndex === pageIndex} selectionCancelToken={selectionCancelToken} onCopyText={onCopyText} translationEnabled={translationEnabled} onTranslateSelection={onTranslateSelection}
+      annotations={annotations.filter((annotation) => annotation.pageIndex === pageIndex)} nativeAnnotationIds={nativeAnnotationIds.get(pageIndex)} focusedAnnotationId={focusedAnnotationId} annotationFocusToken={annotationFocusToken} onAction={onAction}
+      onSelectionChange={(selection, anchor, focus = anchor) => updateSelection(
+        selection ? [bindTextSelectionToPage(pageIndex, selection)] : [],
+        anchor && focus ? { anchor: { pageIndex, position: anchor }, focus: { pageIndex, position: focus } } : undefined,
+      )}
+      caretPosition={caretRange?.focus.pageIndex === pageIndex ? caretRange.focus.position : undefined} onTextKeyDown={handleTextKeyDown}
+      onTextMap={onTextMap} onCrossSelectionStart={beginCrossSelection} onCrossSelectionMove={moveCrossSelection} onCrossSelectionEnd={endCrossSelection} externalSelection={pageSelections.find((selection) => selection.pageIndex === pageIndex)} crossSelection={crossSelection} crossSelecting={crossSelecting} showSelectionToolbar={crossSelection?.segments?.[0]?.pageIndex === pageIndex} selectionCancelToken={selectionCancelToken} onCopyText={onCopyText} translationEnabled={translationEnabled} onTranslateSelection={onTranslateSelection}
       textObjects={textObjects.filter((textObject) => textObject.pageIndex === pageIndex)} imageObjects={imageObjects.filter((image) => image.pageIndex === pageIndex)} imageDraft={imageDraft?.pageIndex === pageIndex ? imageDraft : undefined} imageDraftBusy={imageDraftBusy} editableTextObjects={editableTextObjects} activePage={pageIndex === currentPage} annotationMode={annotationMode}
       onAnnotationMove={onAnnotationMove} onAnnotationSelect={(annotation, options) => { setInlineAnnotationId(annotation.id); onAnnotationSelect(annotation, options) }} onAnnotationReply={onAnnotationReply} inlineAnnotationId={inlineAnnotationId} inlineMode={annotationView.mode === 'document'} annotationMarkdown={annotationView.markdown} onInlineClose={() => setInlineAnnotationId(undefined)} onAnnotationEdit={onAnnotationEdit} onAnnotationColor={onAnnotationColor} onAnnotationDelete={onAnnotationDelete} onTextObjectMove={onTextObjectMove} onTextObjectResize={onTextObjectResize} onTextObjectEdit={onTextObjectEdit} onTextObjectDelete={onTextObjectDelete} onImageEdit={onImageEdit} onImageDraftChange={onImageDraftChange} onImageDraftPage={(index) => void changeImagePage(index)} onImageDraftConfirm={onImageDraftConfirm} onImageDraftCancel={onImageDraftCancel} onImageDraftDelete={onImageDraftDelete} onSize={handleSize} onError={onError} onLink={openPdfLink} visualReferenceIndex={visualReferenceIndex} onVisualReference={(target, trigger) => setVisualPreview({ target, trigger })} citationHits={citationsByPage.get(pageIndex) || EMPTY_CITATIONS} textFocus={textFocus?.pageIndex === pageIndex ? textFocus : undefined} searchOutlines={searchOutlines.get(pageIndex)} activeSearchMatch={activeSearchMatch?.pageIndex === pageIndex ? activeSearchMatch : undefined} onRevealSearchRegion={revealSearchRegion} showVisualRegions={showVisualRegions} visualFocus={visualFocus?.pageIndex === pageIndex ? visualFocus : undefined} /></Fragment>)}{document && virtualized && visiblePages.at(-1)! < document.numPages - 1 && <div className="pdf-page-virtual-spacer" style={{ height: virtualPageSpacerHeight(visiblePages.at(-1)! + 1, document.numPages, sizes, zoom) }} aria-hidden />}</div>
       </ZoomScrollAnchor>
