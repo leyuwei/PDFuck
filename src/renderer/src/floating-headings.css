@@ -37,14 +37,12 @@
 [data-floating-edge], [data-floating-edge] :where(*) { cursor: var(--floating-resize-cursor) !important; }
 
 /* Document previews keep their page anchors and viewport limits. */
-:is(.inline-annotation, .visual-reference-preview, .feature-guide:not(.compact) .guide-card) { resize: both; }
-.feature-guide.welcome .guide-card { max-width: calc(100vw - 32px); }
-.feature-guide.practicing .guide-card { max-width: calc(100vw - 116px); }
+:is(.inline-annotation, .visual-reference-preview) { resize: both; }
 
 /* The first child of a scroll window is its title. Its body has a separate scrollport. */
 :is(
   .scroll-window:is(.modal, .ai-polish-window, [role="dialog"], [role="alertdialog"]) > :first-child:not(.window-scroll-body),
-  [role="dialog"] > :is(header, .pdf-search-heading, .theme-color-popover-heading):first-child,
+  [role="dialog"] > :is(header:not(.guide-heading, .visual-reference-heading), .pdf-search-heading, .theme-color-popover-heading):first-child,
   .print-options-dialog > .print-dialog-heading,
   :is(.citation-popover, .insight-panel) > header
 ) {
@@ -161,7 +159,7 @@
 
 .page-manager-heading .page-manager-stats { max-height: var(--floating-heading-control); overflow: hidden; }
 .page-manager-heading .page-manager-stats > span { grid-auto-flow: column; align-items: center; padding-block: 0; min-height: 0; }
-.inline-annotation > header, .guide-card > header {
+.inline-annotation > header {
   margin: calc(-1 * var(--floating-content-inset)) calc(-1 * var(--floating-content-inset)) var(--floating-content-inset) !important;
 }
 .theme-dark .insight-panel, .theme-dark .insight-list button {
@@ -169,7 +167,7 @@
   border-color: var(--floating-heading-border);
 }
 .theme-dark .insight-list button span { color: var(--floating-heading-ink); }
-.guide-card, .feature-guide.practicing .guide-card, .inline-annotation { padding: var(--floating-content-inset); }
+.inline-annotation { padding: var(--floating-content-inset); }
 
 /* Split layouts provide the same inset inside their own scrollports. */
 .scroll-window:is(.modal, .ai-polish-window, [role="dialog"], [role="alertdialog"])

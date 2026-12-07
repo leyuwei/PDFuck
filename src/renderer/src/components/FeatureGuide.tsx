@@ -39,12 +39,14 @@ export function FeatureGuide({ onClose, onStart, onStep, onAction, ready = true 
   const [compact, setCompact] = useState(false)
   const spotlight = useRef<HTMLDivElement>(null)
   const card = useRef<HTMLDivElement>(null), previousFocus = useRef(document.activeElement as HTMLElement | null)
+  const body = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!compact || !card.current) return
     card.current.style.removeProperty('width')
     card.current.style.removeProperty('height')
   }, [compact])
   const step = index < 0 ? undefined : GUIDE_STEPS[index]
+  useLayoutEffect(() => { if (body.current) body.current.scrollTop = 0 }, [step, compact])
   const stepRef = useRef(onStep); stepRef.current = onStep
   useEffect(() => { if (step) { stepRef.current(step) } }, [step])
   useEffect(() => { card.current?.focus({ preventScroll: true }); return () => { (previousFocus.current?.isConnected ? previousFocus.current : document.querySelector<HTMLElement>('.about-trigger'))?.focus({ preventScroll: true }) } }, [])
@@ -78,15 +80,19 @@ export function FeatureGuide({ onClose, onStart, onStep, onAction, ready = true 
   return <div data-step={step?.id || 'welcome'} className={`feature-guide${step ? ' practicing' : ' welcome'}${compact ? ' compact' : ''}`}>
     {step && !compact && <div ref={spotlight} className="guide-spotlight" aria-hidden="true" />}
     <div ref={card} tabIndex={-1} className="guide-card" role="dialog" aria-labelledby="guide-title" onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); onClose() } }}>
-      <header><span>{ui('guide.guide')}{step && ` · ${index + 1}/${GUIDE_STEPS.length}`}</span><button type="button" disabled={busy} onClick={onClose}>{ui('guide.skip')}</button></header>
-      {!compact && <LanguagePicker/>}
-      <h2 id="guide-title">{ui(step ? `tour.${step.id}` as 'tour.workspace' : 'tour.welcome')}</h2>
-      {!compact && <><p>{ui(step ? `tour.${step.id}Body` as 'tour.workspaceBody' : 'tour.welcomeBody')}</p>{step && <div className="guide-progress" aria-hidden="true">{GUIDE_STEPS.map((s, i) => <i key={s.id} className={i <= index ? 'active' : ''}/>)}</div>}</>}
-      {failed && <p role="alert">{ui('tour.failed')}</p>}
-      {!step ? <button type="button" className="primary guide-start" disabled={busy || !ready} onClick={() => void start()}>{ui(busy ? 'tour.loading' : 'tour.start')}</button> : <>
-        <div className="guide-practice-actions">{step.action && !compact && <button type="button" className="guide-tool-action" disabled={busy} onClick={() => void action()}>{ui(`tour.action.${step.action}` as 'tour.action.note')} ↗</button>}<button type="button" aria-expanded={!compact} onClick={() => setCompact(!compact)}>{ui(compact ? 'guide.guide' : 'tour.practiceAction')} {compact ? '⌃' : '⌄'}</button></div>
-        <div className="guide-actions"><button type="button" disabled={!index || busy} onClick={() => { setCompact(false); setIndex(index - 1) }}>{ui('guide.back')}</button><button type="button" className="primary" disabled={busy} onClick={() => { if (index === GUIDE_STEPS.length - 1) onClose(); else { setCompact(false); setIndex(index + 1) } }}>{ui(index === GUIDE_STEPS.length - 1 ? 'tour.continue' : 'guide.next')}</button></div>
-      </>}
+      <header className="guide-heading">
+        <span>{ui('guide.guide')}{step && <> · <bdi dir="ltr">{index + 1}/{GUIDE_STEPS.length}</bdi></>}</span>
+        <button type="button" disabled={busy} onClick={onClose}>{ui('guide.skip')}</button>
+        <h2 id="guide-title">{ui(step ? `tour.${step.id}` as 'tour.workspace' : 'tour.welcome')}</h2>
+      </header>
+      <div ref={body} className="guide-body">
+        {!compact && <><LanguagePicker/><p>{ui(step ? `tour.${step.id}Body` as 'tour.workspaceBody' : 'tour.welcomeBody')}</p>{step && <div className="guide-progress" aria-hidden="true">{GUIDE_STEPS.map((s, i) => <i key={s.id} className={i <= index ? 'active' : ''}/>)}</div>}</>}
+        {failed && <p role="alert">{ui('tour.failed')}</p>}
+        {!step ? <button type="button" className="primary guide-start" disabled={busy || !ready} onClick={() => void start()}>{ui(busy ? 'tour.loading' : 'tour.start')}</button> : <>
+          <div className="guide-practice-actions">{step.action && !compact && <button type="button" className="guide-tool-action" disabled={busy} onClick={() => void action()}>{ui(`tour.action.${step.action}` as 'tour.action.note')} ↗</button>}<button type="button" aria-expanded={!compact} onClick={() => setCompact(!compact)}>{ui(compact ? 'guide.guide' : 'tour.practiceAction')} {compact ? '⌃' : '⌄'}</button></div>
+          <div className="guide-actions"><button type="button" disabled={!index || busy} onClick={() => { setCompact(false); setIndex(index - 1) }}>{ui('guide.back')}</button><button type="button" className="primary" disabled={busy} onClick={() => { if (index === GUIDE_STEPS.length - 1) onClose(); else { setCompact(false); setIndex(index + 1) } }}>{ui(index === GUIDE_STEPS.length - 1 ? 'tour.continue' : 'guide.next')}</button></div>
+        </>}
+      </div>
     </div>
   </div>
 }

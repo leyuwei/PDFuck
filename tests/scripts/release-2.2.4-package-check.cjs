@@ -12,6 +12,7 @@ const { chromium } = require('playwright')
 const root = path.resolve(__dirname, '../..')
 const release = path.join(root, 'release')
 const resize = process.argv.includes('--resize')
+const release231 = process.argv.includes('--2.3.1')
 const release230 = process.argv.includes('--2.3.0')
 const floatingRevision = release230 && process.argv.includes('--floating')
 const annotationRevision = release230 && process.argv.includes('--annotation')
@@ -21,12 +22,13 @@ const memoryUiRevision = release230 && process.argv.includes('--memory-ui')
 const windowResizeRevision = release230 && process.argv.includes('--window-resize')
 const fixedPromptsRevision = release230 && process.argv.includes('--fixed-prompts')
 const dialogLayoutRevision = release230 && process.argv.includes('--dialog-layout')
-const output = path.join(root, 'tests/output', dialogLayoutRevision ? 'release-2.3.0-dialog-layout'
+const output = path.join(root, 'tests/output', release231 ? 'release-2.3.1'
+  : dialogLayoutRevision ? 'release-2.3.0-dialog-layout'
   : fixedPromptsRevision ? 'release-2.3.0-fixed-prompts'
   : windowResizeRevision ? 'release-2.3.0-window-resize'
   : memoryUiRevision ? 'release-2.3.0-memory-ui'
   : release230 ? 'release-2.3.0' : resize ? 'release-2.2.4-resize' : 'release-2.2.4')
-const version = release230 ? '2.3.0' : '2.2.4'
+const version = release231 ? '2.3.1' : release230 ? '2.3.0' : '2.2.4'
 const prefix = `PDFuck-${version}-Windows`
 const [installer, portable, unpacked, blockmap, update] = [
   `${prefix}-Setup.exe`, `${prefix}.exe`, 'win-unpacked/PDFuck.exe', `${prefix}-Setup.exe.blockmap`, 'latest.yml'
@@ -130,9 +132,15 @@ async function main() {
   const yaml = fs.readFileSync(update, 'utf8')
   assert.ok(yaml.split(/\r?\n/).includes('version: ' + version))
   assert.ok(yaml.includes(path.basename(installer)) && yaml.includes(hash(fs.readFileSync(installer), 'sha512', 'base64')))
-  const source = JSON.parse(fs.readFileSync(path.join(output, release230 ? 'source/ui.json' : resize ? 'source/results.json' : 'source/results-table-original.json'), 'utf8'))
-  const packaged = JSON.parse(fs.readFileSync(path.join(output, release230 ? 'packaged/ui.json' : 'packaged/results.json'), 'utf8'))
-  if (dialogLayoutRevision) {
+  const source = JSON.parse(fs.readFileSync(path.join(output, release231 || release230 ? 'source/ui.json' : resize ? 'source/results.json' : 'source/results-table-original.json'), 'utf8'))
+  const packaged = JSON.parse(fs.readFileSync(path.join(output, release231 || release230 ? 'packaged/ui.json' : 'packaged/results.json'), 'utf8'))
+  if (release231) {
+    assert.deepEqual(source, {
+      version, welcomeAndReturnLayouts: 80, practiceLayouts: 2, compactGuide: true,
+      previewJump: true, stackedReadingStatus: true, returnsToOrigin: true,
+    })
+    assert.deepEqual(packaged, source)
+  } else if (dialogLayoutRevision) {
     assert.deepEqual(source, {
       fixedWindows: ['interface-size', 'new-document', 'theme-color', 'paper-background', 'memory'],
       fills: ['recent-files', 'empty-recent-files', 'about-overview', 'about-release-notes', 'export-page-grid'],

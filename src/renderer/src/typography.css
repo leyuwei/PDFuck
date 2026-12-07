@@ -26,6 +26,10 @@ button .button-label { display: inline-block; }
 :where(button:has(> .button-label)) { display: inline-flex; align-items: center; }
 button svg[aria-hidden="true"] { pointer-events: none; }
 button br { display: none; }
+:is(.pdf-link-return, .visual-reference-preview > footer > button, .guide-card button:not(.language-picker button)) {
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+}
 .app-shell h1, .app-shell h2, .app-shell h3, .modal h1, .modal h2, .modal h3 { font-size: var(--ui-font-title); line-height: 1.35; }
 .tool-panel .tool-button strong, .tool-panel-action strong, .tool-panel .tool-action-button, .rich-editor-toolbar > b { font-size: var(--ui-font-body); }
 .tool-panel .tool-button small, .tool-panel-action small, .modal small { font-size: var(--ui-font-small); }

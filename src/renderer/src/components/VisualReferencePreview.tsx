@@ -95,7 +95,7 @@ export function VisualReferencePreview({ document, viewer, target, trigger, zoom
   return <aside className="visual-reference-preview" role="dialog" aria-label={ui('reading.visualPreview')} ref={popup}
     style={{ ...placement, maxWidth: Math.max(0, viewer.getBoundingClientRect().right - 8 - Number(placement.left)) }}
     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss() } }}>
-    <header><div><strong>{ui('reading.visualPreview')}</strong><small dir="auto">{target.label}</small></div>
+    <header className="visual-reference-heading"><div><strong>{ui('reading.visualPreview')}</strong><small dir="auto">{target.label}</small></div>
       <button type="button" ref={close} aria-label={ui('ui.close')} onClick={dismiss}>×</button></header>
     <div className="visual-reference-scroll" dir="ltr">
       {image && !failed ? <img src={image} alt={target.caption || target.label} style={{ width, height }} draggable={false} />
