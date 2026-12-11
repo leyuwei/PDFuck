@@ -41,15 +41,34 @@ function readFloatingSize(key: string | undefined): FloatingSize | undefined {
   } catch { return undefined }
 }
 
-function readFloatingPosition(key: string | undefined): { left: number; top: number } | undefined {
+type FloatingPosition = { left: number; top: number; relative?: true }
+
+function positionRoom(width: number, height: number, viewportWidth: number, viewportHeight: number, minTop: number) {
+  return { x: Math.max(0, viewportWidth - width - 16), y: Math.max(0, viewportHeight - height - minTop - 8) }
+}
+
+export function relativeFloatingPosition(left: number, top: number, width: number, height: number, viewportWidth: number, viewportHeight: number, minTop: number, previous?: FloatingPosition): FloatingPosition {
+  const { x, y } = positionRoom(width, height, viewportWidth, viewportHeight, minTop)
+  const ratio = (value: number) => Math.max(0, Math.min(1, value))
+  return { left: x ? ratio((left - 8) / x) : previous?.left ?? .5, top: y ? ratio((top - minTop) / y) : previous?.top ?? .5, relative: true }
+}
+
+export function restoreFloatingPosition(position: FloatingPosition, width: number, height: number, viewportWidth: number, viewportHeight: number, minTop: number) {
+  const { x, y } = positionRoom(width, height, viewportWidth, viewportHeight, minTop)
+  return position.relative
+    ? clampFloatingPosition(8 + position.left * x, minTop + position.top * y, width, height, viewportWidth, viewportHeight, minTop)
+    : clampFloatingPosition(position.left, position.top, width, height, viewportWidth, viewportHeight, minTop)
+}
+
+function readFloatingPosition(key: string | undefined): FloatingPosition | undefined {
   if (!key) return undefined
   try {
     const value = JSON.parse(localStorage.getItem(`${key}.position`) || '')
-    return value && Number.isFinite(value.left) && Number.isFinite(value.top) ? { left: value.left, top: value.top } : undefined
+    return value && Number.isFinite(value.left) && Number.isFinite(value.top) ? { left: value.left, top: value.top, relative: value.relative === true ? true : undefined } : undefined
   } catch { return undefined }
 }
 
-function saveFloatingPosition(key: string | undefined, position: { left: number; top: number }) {
+function saveFloatingPosition(key: string | undefined, position: FloatingPosition) {
   if (key) { try { localStorage.setItem(`${key}.position`, JSON.stringify(position)) } catch { /* Storage is optional. */ } }
 }
 
@@ -57,22 +76,30 @@ export function useFloatingWindow(active: unknown, bottomRight: boolean | 'end' 
   const ref = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState<{ left: number; top: number }>()
   const [size, setSize] = useState<FloatingSize>()
-  const drag = useRef<{ x: number; y: number; left: number; top: number } | undefined>(undefined)
+  const drag = useRef<{ x: number; y: number; left: number; top: number; width: number; height: number } | undefined>(undefined)
   const moved = useRef(false)
-  const positions = useRef(new Map<string, { left: number; top: number }>())
+  const positions = useRef(new Map<string, FloatingPosition>())
+  const relativePosition = useRef<FloatingPosition | undefined>(undefined)
   const sizeRef = useRef<FloatingSize | undefined>(undefined)
   const { storageKey, resizable = true, minWidth = 240, minHeight = 140 } = options
   const rememberPosition = (next: { left: number; top: number }) => {
-    if (storageKey) positions.current.set(storageKey, next)
-    saveFloatingPosition(storageKey, next)
+    const bounds = ref.current!.getBoundingClientRect()
+    const { width, height } = drag.current ?? bounds
+    const previous = relativePosition.current?.relative ? relativePosition.current : undefined
+    const relative = relativeFloatingPosition(next.left, next.top, width, height, window.innerWidth, window.innerHeight, floatingTop(), previous)
+    relativePosition.current = relative
+    if (storageKey) positions.current.set(storageKey, relative)
+    saveFloatingPosition(storageKey, relative)
   }
   useLayoutEffect(() => {
     const element = ref.current
     if (!element || !active) return
+    element.dataset.floatingWindow = ''
     if (resizable) element.dataset.floatingResizable = ''
     const restoredPosition = (storageKey && positions.current.get(storageKey)) || readFloatingPosition(storageKey)
     moved.current = Boolean(restoredPosition)
-    setPosition(restoredPosition)
+    relativePosition.current = restoredPosition
+    setPosition(undefined)
     const restored = resizable ? readFloatingSize(storageKey) : undefined
     sizeRef.current = restored
     setSize(restored)
@@ -87,22 +114,31 @@ export function useFloatingWindow(active: unknown, bottomRight: boolean | 'end' 
       }
     }
     const fit = () => {
-      if (resizing) return
+      if (resizing || drag.current) return
       const bounds = element.getBoundingClientRect()
       const minTop = floatingTop()
-      element.style.setProperty('--floating-max-height', `${Math.max(1, window.innerHeight - Math.max(minTop, bounds.top) - 8)}px`)
       const availableHeight = Math.max(1, window.innerHeight - minTop - 8)
+      element.style.setProperty('--floating-max-height', `${availableHeight}px`)
       const requested = sizeRef.current
       // Let content size a fresh window. Only apply an explicit size from a drag or saved geometry.
-      const { minW, minH, maxW } = sizeLimits()
-      const fitted = requested && clampFloatingSize(requested.width, requested.height, Math.min(window.innerWidth, maxW + 16), availableHeight + 16, minW, minH)
+      const { minW, minH, maxW, maxH } = sizeLimits()
+      const fitted = requested && clampFloatingSize(requested.width, requested.height, Math.min(window.innerWidth, maxW + 16), Math.min(availableHeight, maxH) + 16, minW, minH)
       if (fitted) setSize(current => current?.width === fitted.width && current.height === fitted.height ? current : fitted)
+      const width = fitted?.width ?? bounds.width
+      const height = fitted?.height ?? Math.min(bounds.height, availableHeight)
+      const legacy = relativePosition.current
+      if (legacy && !legacy.relative) {
+        const restored = restoreFloatingPosition(legacy, width, height, window.innerWidth, window.innerHeight, minTop)
+        relativePosition.current = relativeFloatingPosition(restored.left, restored.top, width, height, window.innerWidth, window.innerHeight, minTop)
+        if (storageKey) positions.current.set(storageKey, relativePosition.current)
+        saveFloatingPosition(storageKey, relativePosition.current)
+      }
       setPosition((current) => {
         const anchored = bottomRight && !moved.current
-        const width = fitted?.width ?? bounds.width
-        const height = fitted?.height ?? Math.min(bounds.height, availableHeight)
         const anchorX = bottomRight === 'end' && document.documentElement.dir === 'rtl' ? 16 : window.innerWidth - width - 16
-        const next = clampFloatingPosition(anchored ? anchorX : current?.left ?? bounds.left, anchored ? window.innerHeight - height - 36 : current?.top ?? bounds.top, width, height, window.innerWidth, window.innerHeight, minTop)
+        const saved = relativePosition.current
+        const next = saved ? restoreFloatingPosition(saved, width, height, window.innerWidth, window.innerHeight, minTop)
+          : clampFloatingPosition(anchored ? anchorX : current?.left ?? bounds.left, anchored ? window.innerHeight - height - 36 : current?.top ?? bounds.top, width, height, window.innerWidth, window.innerHeight, minTop)
         return current?.left === next.left && current.top === next.top ? current : next
       })
     }
@@ -143,17 +179,13 @@ export function useFloatingWindow(active: unknown, bottomRight: boolean | 'end' 
       const dx = event.clientX - resizing.x, dy = event.clientY - resizing.y
       const north = edge.includes('n'), west = edge.includes('w')
       const { minW, minH, maxW, maxH } = sizeLimits()
-      const currentRoom = window.innerHeight - element.getBoundingClientRect().top - 8
-      // A top-edge drag can grow above the current viewport-derived height cap.
-      const heightLimit = maxH < currentRoom - 1 ? maxH : Infinity
       const availableW = Math.min(maxW, west ? bounds.right - 8 : window.innerWidth - 8 - bounds.left)
-      const availableH = Math.min(heightLimit, north ? bounds.bottom - floatingTop() : window.innerHeight - 8 - bounds.top)
+      const availableH = Math.min(maxH, north ? bounds.bottom - floatingTop() : window.innerHeight - 8 - bounds.top)
       const width = Math.max(1, Math.min(availableW, Math.max(minW, bounds.width + (west ? -dx : edge.includes('e') ? dx : 0))))
       const height = Math.max(1, Math.min(availableH, Math.max(minH, bounds.height + (north ? -dy : edge.includes('s') ? dy : 0))))
       const left = west ? bounds.right - width : bounds.left
       const top = north ? bounds.bottom - height : bounds.top
       sizeRef.current = { width, height }
-      element.style.setProperty('--floating-max-height', `${Math.max(1, window.innerHeight - top - 8)}px`)
       Object.assign(element.style, { width: `${width}px`, height: `${height}px`, left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto' })
       setSize(sizeRef.current)
       setPosition({ left, top })
@@ -192,13 +224,11 @@ export function useFloatingWindow(active: unknown, bottomRight: boolean | 'end' 
       element.removeEventListener('pointercancel', up, true)
       element.removeEventListener('lostpointercapture', up, true)
       element.removeEventListener('pointerleave', leave)
+      delete element.dataset.floatingWindow
       delete element.dataset.floatingResizable
       delete element.dataset.floatingEdge
     }
   }, [active, bottomRight, minHeight, minWidth, resizable, storageKey])
-  useLayoutEffect(() => {
-    if (active && position) ref.current?.style.setProperty('--floating-max-height', `${Math.max(1, window.innerHeight - position.top - 8)}px`)
-  }, [active, position])
   const style: CSSProperties | undefined = position || size ? {
     ...(position ? { ...position, right: 'auto', bottom: 'auto' } : {}),
     ...(size ? { width: size.width, height: size.height } : {}),
@@ -213,6 +243,7 @@ export function useFloatingWindow(active: unknown, bottomRight: boolean | 'end' 
       sizeRef.current = { width: nextSize.width, height: nextSize.height }
       setSize(sizeRef.current)
     }
+    relativePosition.current = undefined
     const next = clampFloatingPosition(left, top, nextSize.width, nextSize.height, window.innerWidth, window.innerHeight, floatingTop())
     setPosition(current => current?.left === next.left && current.top === next.top ? current : next)
   }
@@ -221,13 +252,13 @@ export function useFloatingWindow(active: unknown, bottomRight: boolean | 'end' 
       if (event.button !== 0 || (event.target as HTMLElement).closest('button, input, textarea, select, a, [contenteditable="true"]')) return
       event.preventDefault()
       const bounds = ref.current!.getBoundingClientRect()
-      drag.current = { x: event.clientX, y: event.clientY, left: bounds.left, top: bounds.top }
+      drag.current = { x: event.clientX, y: event.clientY, left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height }
       event.currentTarget.setPointerCapture(event.pointerId)
     },
     onPointerMove(event: React.PointerEvent) {
       if (!drag.current || !ref.current) return
       moved.current = true
-      const bounds = ref.current.getBoundingClientRect()
+      const bounds = drag.current
       const next = clampFloatingPosition(drag.current.left + event.clientX - drag.current.x, drag.current.top + event.clientY - drag.current.y, bounds.width, bounds.height, window.innerWidth, window.innerHeight, floatingTop())
       setPosition(next); rememberPosition(next)
     },

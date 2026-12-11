@@ -1,10 +1,10 @@
-import { StandardFonts, degrees, drawObject, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFStream, PDFRef, type PDFPage, popGraphicsState, pushGraphicsState, rgb, scale, translate } from 'pdf-lib'
+import { StandardFonts, clip, endPath, rectangle, degrees, drawObject, rotateDegrees, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFStream, PDFRef, type PDFPage, popGraphicsState, pushGraphicsState, rgb, scale, translate } from 'pdf-lib'
 import { applyMatrix, inverseMatrix, pageViewportMatrix, pdfBoundsToDisplayRect, type Matrix } from './page-coordinates'
 import { DEFAULT_ANNOTATION_COLOR } from './annotation-style'
 import type { PdfPoint } from '../types'
-import type { PrintPdfOptions } from '../../../shared/contracts'
+import type { PrintPdfOptions, PrintPaperPreset } from '../../../shared/contracts'
 
-const PAPER_SIZES: Record<PrintPdfOptions['pageSize'], [number, number]> = {
+const PAPER_SIZES: Record<PrintPaperPreset, [number, number]> = {
   A3: [841.89, 1190.55],
   A4: [595.28, 841.89],
   A5: [419.53, 595.28],
@@ -26,10 +26,20 @@ export interface PrintCellLayout {
   y: number
   width: number
   height: number
+  area: { x: number; y: number; width: number; height: number }
 }
 
-export function printPaperSize(options: Pick<PrintPdfOptions, 'pageSize' | 'orientation'>, orientation?: ResolvedPrintOrientation): [number, number] {
-  const [width, height] = PAPER_SIZES[options.pageSize]
+export const POINTS_PER_MM = 72 / 25.4
+export const DEFAULT_PRINT_MARGIN_MM = 24 / POINTS_PER_MM
+type PrintSize = { width: number; height: number }
+export type PrintTile = { column: number; row: number }
+export interface PrintSide { pages: number[]; tile?: PrintTile }
+
+export function printPaperSize(options: Pick<PrintPdfOptions, 'pageSize' | 'orientation' | 'customPaper'>, orientation?: ResolvedPrintOrientation): [number, number] {
+  const custom = options.customPaper
+  const [width, height] = options.pageSize === 'custom'
+    ? [Math.min(custom?.width || 210, custom?.height || 297) * POINTS_PER_MM, Math.max(custom?.width || 210, custom?.height || 297) * POINTS_PER_MM]
+    : PAPER_SIZES[options.pageSize]
   const resolved = orientation || (options.orientation === 'landscape' ? 'landscape' : 'portrait')
   return resolved === 'landscape' ? [height, width] : [width, height]
 }
@@ -50,27 +60,40 @@ function cellsForOrientation(pageSizes: Array<{ width: number; height: number }>
   const rows = options.multiPage ? Math.max(1, options.rows) : 1
   const columns = options.multiPage ? Math.max(1, options.columns) : 1
   const perSheet = rows * columns
-  const margin = 24
-  const gap = options.multiPage ? 12 : 0
-  const cellWidth = (paperWidth - margin * 2 - gap * (columns - 1)) / columns
-  const cellHeight = (paperHeight - margin * 2 - gap * (rows - 1)) / rows
+  const margin = options.margins ?? { top: DEFAULT_PRINT_MARGIN_MM, right: DEFAULT_PRINT_MARGIN_MM, bottom: DEFAULT_PRINT_MARGIN_MM, left: DEFAULT_PRINT_MARGIN_MM }
+  const innerWidth = paperWidth - (margin.left + margin.right) * POINTS_PER_MM
+  const innerHeight = paperHeight - (margin.top + margin.bottom) * POINTS_PER_MM
+  const gap = options.multiPage ? Math.min(12, innerWidth / (columns * 3), innerHeight / (rows * 3)) : 0
+  const cellWidth = Math.max(1, (innerWidth - gap * (columns - 1)) / columns)
+  const cellHeight = Math.max(1, (innerHeight - gap * (rows - 1)) / rows)
+  const anchor = options.anchor ?? 4
   const requestedScale = Math.max(0.25, Math.min(2, options.scale / 100))
   return pageSizes.slice(sheetIndex * perSheet, (sheetIndex + 1) * perSheet).map((size, index) => {
     const row = Math.floor(index / columns)
     const column = index % columns
-    const fit = Math.min(cellWidth / Math.max(1, size.width), cellHeight / Math.max(1, size.height)) * requestedScale
+    const fitWidth = cellWidth / Math.max(1, size.width), fitHeight = cellHeight / Math.max(1, size.height)
+    const fit = options.scaleMode === 'width' ? fitWidth : options.scaleMode === 'height' ? fitHeight
+      : Math.min(fitWidth, fitHeight) * (options.scaleMode === 'fill' ? 1 : requestedScale)
     const width = size.width * fit, height = size.height * fit
-    const cellX = margin + column * (cellWidth + gap)
-    const cellY = paperHeight - margin - (row + 1) * cellHeight - row * gap
-    return { pageIndex: sheetIndex * perSheet + index, x: cellX + (cellWidth - width) / 2, y: cellY + (cellHeight - height) / 2, width, height }
+    const cellX = margin.left * POINTS_PER_MM + column * (cellWidth + gap)
+    const cellY = paperHeight - margin.top * POINTS_PER_MM - (row + 1) * cellHeight - row * gap
+    return { pageIndex: sheetIndex * perSheet + index,
+      x: cellX + (cellWidth - width) * (anchor % 3 / 2), y: cellY + (cellHeight - height) * (1 - Math.floor(anchor / 3) / 2),
+      width, height, area: { x: cellX, y: cellY, width: cellWidth, height: cellHeight } }
   })
 }
 
 /** Chooses the orientation that gives the pages on this physical sheet the largest readable area. */
 export function printSheetOrientation(pageSizes: Array<{ width: number; height: number }>, sheetIndex: number, options: PrintPdfOptions): ResolvedPrintOrientation {
   if (options.orientation !== 'auto') return options.orientation
-  const score = (orientation: ResolvedPrintOrientation) => cellsForOrientation(pageSizes, sheetIndex, options, orientation)
-    .reduce((area, cell) => area + cell.width * cell.height, 0)
+  const cells = (orientation: ResolvedPrintOrientation) => cellsForOrientation(pageSizes, sheetIndex, options, orientation)
+  const score = (orientation: ResolvedPrintOrientation) => cells(orientation).reduce((area, cell) => area + cell.width * cell.height, 0)
+  if (options.scaleMode === 'width' || options.scaleMode === 'height') {
+    const cropped = (orientation: ResolvedPrintOrientation) => cells(orientation).reduce((total, cell) =>
+      total + 1 - Math.min(1, cell.area.width / cell.width) * Math.min(1, cell.area.height / cell.height), 0)
+    const delta = cropped('landscape') - cropped('portrait')
+    if (Math.abs(delta) > 1e-6) return delta < 0 ? 'landscape' : 'portrait'
+  }
   return score('landscape') > score('portrait') ? 'landscape' : 'portrait'
 }
 
@@ -78,8 +101,49 @@ export function printSheetOrientations(pageSizes: Array<{ width: number; height:
   return Array.from({ length: printSheetCount(pageSizes.length, options) }, (_, sheetIndex) => printSheetOrientation(pageSizes, sheetIndex, options))
 }
 
-export function printCellsForSheet(pageSizes: Array<{ width: number; height: number }>, sheetIndex: number, options: PrintPdfOptions, orientation = printSheetOrientation(pageSizes, sheetIndex, options)): PrintCellLayout[] {
-  return cellsForOrientation(pageSizes, sheetIndex, options, orientation)
+const tilesIn = (length: number, available: number) => Math.max(1, Math.ceil((length - 1e-6) / available))
+
+export function printCellsForSheet(pageSizes: PrintSize[], sheetIndex: number, options: PrintPdfOptions, orientation = printSheetOrientation(pageSizes, sheetIndex, options), tile?: PrintTile): PrintCellLayout[] {
+  const cells = cellsForOrientation(pageSizes, sheetIndex, options, orientation)
+  if (!tile) return cells
+  return cells.filter(cell => tile.column < tilesIn(cell.width, cell.area.width) && tile.row < tilesIn(cell.height, cell.area.height))
+    .map(cell => ({ ...cell,
+      x: cell.width > cell.area.width ? cell.area.x - tile.column * cell.area.width : cell.x,
+      y: cell.height > cell.area.height ? cell.area.y + cell.area.height - cell.height + tile.row * cell.area.height : cell.y }))
+}
+
+export function validPrintMargins(options: PrintPdfOptions) {
+  if (!options.margins) return true
+  return (['portrait', 'landscape'] as const).filter(direction => options.orientation === 'auto' || direction === options.orientation)
+    .every(direction => {
+      const [width, height] = printPaperSize(options, direction)
+      const { left, right, top, bottom } = options.margins!
+      return [left, right, top, bottom].every(value => Number.isFinite(value) && value >= 0) &&
+        (left + right) * POINTS_PER_MM < width - 1 && (top + bottom) * POINTS_PER_MM < height - 1
+    })
+}
+
+export function planPrintLayout(pageIndices: number[], options: PrintPdfOptions, sizeByPage: ReadonlyMap<number, PrintSize>) {
+  let overflow = false, tooMany = false
+  const sides = planPrintSides(pageIndices, { ...options, reverseOrder: false }).flatMap((pages): PrintSide[] => {
+    const sizes = pages.map(page => sizeByPage.get(page))
+    if (!sizes.every(size => size !== undefined)) return [{ pages }]
+    const cells = printCellsForSheet(sizes, 0, options)
+    const widths = cells.map(cell => tilesIn(cell.width, cell.area.width))
+    const heights = cells.map(cell => tilesIn(cell.height, cell.area.height))
+    const columns = Math.max(1, ...widths), rows = Math.max(1, ...heights)
+    overflow ||= columns > 1 || rows > 1
+    if (!options.smartSplit || columns * rows === 1) return [{ pages }]
+    if (columns * rows > 64) { tooMany = true; return [{ pages }] }
+    const tiles: PrintSide[] = []
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++) {
+        if (widths.some((width, index) => width > column && heights[index] > row)) tiles.push({ pages, tile: { column, row } })
+      }
+    }
+    return tiles
+  })
+  return { sides: orderPrintSides(sides, options, { pages: [] }), overflow, tooMany }
 }
 
 const PDFUCK_PRINT_KEYS = ['PDFuckImage', 'PDFuckText', 'PDFuckPageNumber', 'PDFuckWatermark'].map(PDFName.of)
@@ -252,52 +316,70 @@ export function planPrintSides(pageIndices: number[], options: PrintPdfOptions):
   const pagesPerSide = options.multiPage ? Math.max(1, options.rows * options.columns) : 1
   const sides = Array.from({ length: Math.ceil(pageIndices.length / pagesPerSide) }, (_, index) =>
     pageIndices.slice(index * pagesPerSide, (index + 1) * pagesPerSide))
+  return orderPrintSides(sides, options, [])
+}
+
+function orderPrintSides<T>(sides: T[], options: PrintPdfOptions, blank: T): T[] {
   if (!options.reverseOrder || sides.length < 2) return sides
   if (options.duplex === 'simplex') return sides.reverse()
 
   // Reversing sheet order must keep every original front and back together.
-  if (sides.length % 2) sides.push([])
-  const reversed: number[][] = []
+  if (sides.length % 2) sides.push(blank)
+  const reversed: T[] = []
   for (let front = sides.length - 2; front >= 0; front -= 2) reversed.push(sides[front], sides[front + 1])
   return reversed
 }
 
-async function createImposedPrintJobFromSource(source: PDFDocument, sides: number[][], options: PrintPdfOptions): Promise<ImposedPrintJob> {
+async function createImposedPrintJobFromSource(source: PDFDocument, sides: PrintSide[], options: PrintPdfOptions): Promise<ImposedPrintJob> {
   const sourcePages = source.getPages()
-  if (!sides.some(side => side.length)) throw new Error('请至少选择一个要打印的页面。')
-  if (sides.some(side => side.some(index => index < 0 || index >= sourcePages.length))) throw new Error('打印页码超出了文档范围。')
+  if (!sides.some(side => side.pages.length)) throw new Error('请至少选择一个要打印的页面。')
+  if (sides.some(side => side.pages.some(index => index < 0 || index >= sourcePages.length))) throw new Error('打印页码超出了文档范围。')
   const output = await PDFDocument.create()
   const orientations: ResolvedPrintOrientation[] = []
+  const embedded = new Map<number, { page: Awaited<ReturnType<PDFDocument['embedPage']>>; rotation: number }>()
   for (const side of sides) {
     const embeddedPages = []
-    for (const index of side) {
-      const page = sourcePages[index]
-      if (!page.node.Contents()) page.pushOperators(pushGraphicsState(), popGraphicsState())
-      embeddedPages.push(await output.embedPage(page))
+    for (const index of side.pages) {
+      if (!embedded.has(index)) {
+        const page = sourcePages[index]
+        if (!page.node.Contents()) page.pushOperators(pushGraphicsState(), popGraphicsState())
+        const { x, y, width, height } = page.getCropBox()
+        const bbox = { left: x, bottom: y, right: x + width, top: y + height }
+        embedded.set(index, { page: await output.embedPage(page, bbox), rotation: (page.getRotation().angle % 360 + 360) % 360 })
+      }
+      embeddedPages.push(embedded.get(index)!)
     }
-    const pageSizes = embeddedPages.map(page => ({ width: page.width, height: page.height }))
-    const orientation = side.length ? printSheetOrientation(pageSizes, 0, options)
+    const pageSizes = embeddedPages.map(({ page, rotation }) => rotation % 180 ? { width: page.height, height: page.width } : { width: page.width, height: page.height })
+    const orientation = side.pages.length ? printSheetOrientation(pageSizes, 0, options)
       : orientations.at(-1) ?? (options.orientation === 'landscape' ? 'landscape' : 'portrait')
     orientations.push(orientation)
     const [paperWidth, paperHeight] = printPaperSize(options, orientation)
     // Keep automatic landscape sides on portrait media so duplex pairing uses one device orientation.
     const normalizeLandscape = options.orientation === 'auto' && orientation === 'landscape'
     const sheet = output.addPage(normalizeLandscape ? [paperHeight, paperWidth] : [paperWidth, paperHeight])
-    for (const cell of printCellsForSheet(pageSizes, 0, options, orientation)) {
-      const placement = normalizeLandscape
-        ? { x: paperHeight - cell.y, y: cell.x, width: cell.width, height: cell.height, rotate: degrees(90) }
-        : { x: cell.x, y: cell.y, width: cell.width, height: cell.height }
-      sheet.drawPage(embeddedPages[cell.pageIndex], placement)
-      if (options.frame) sheet.drawRectangle({ ...placement, borderColor: rgb(0.64, 0.68, 0.73), borderWidth: 0.65 })
+    sheet.pushOperators(pushGraphicsState())
+    if (normalizeLandscape) sheet.pushOperators(translate(paperHeight, 0), rotateDegrees(90))
+    for (const cell of printCellsForSheet(pageSizes, 0, options, orientation, side.tile)) {
+      const { area } = cell
+      sheet.pushOperators(pushGraphicsState(), rectangle(area.x, area.y, area.width, area.height), clip(), endPath())
+      const { page, rotation } = embeddedPages[cell.pageIndex]
+      const x = cell.x + (rotation === 180 || rotation === 270 ? cell.width : 0)
+      const y = cell.y + (rotation === 90 || rotation === 180 ? cell.height : 0)
+      sheet.drawPage(page, { x, y, width: rotation % 180 ? cell.height : cell.width,
+        height: rotation % 180 ? cell.width : cell.height, rotate: degrees(-rotation) })
+      if (options.frame) sheet.drawRectangle({ x: cell.x, y: cell.y, width: cell.width, height: cell.height,
+        borderColor: rgb(0.64, 0.68, 0.73), borderWidth: 0.65 })
+      sheet.pushOperators(popGraphicsState())
     }
+    sheet.pushOperators(popGraphicsState())
   }
   return { data: await output.save(), orientations }
 }
 
-export async function createImposedPrintSides(data: Uint8Array, sides: number[][], options: PrintPdfOptions): Promise<ImposedPrintJob> {
+export async function createImposedPrintSides(data: Uint8Array, sides: Array<number[] | PrintSide>, options: PrintPdfOptions): Promise<ImposedPrintJob> {
   const source = await PDFDocument.load(data)
   await preparePrintAnnotations(source, options)
-  return createImposedPrintJobFromSource(source, sides, options)
+  return createImposedPrintJobFromSource(source, sides.map(side => Array.isArray(side) ? { pages: side } : side), options)
 }
 
 export function createImposedPrintJob(data: Uint8Array, pageIndices: number[], options: PrintPdfOptions): Promise<ImposedPrintJob> {
@@ -310,10 +392,10 @@ export function planPrintPreparation(pageIndices: number[], options: PrintPdfOpt
   return Array.from({ length: Math.ceil(sides.length / 4) }, (_, index) => sides.slice(index * 4, (index + 1) * 4))
 }
 
-export async function* imposePrintChunks(data: Uint8Array, chunks: number[][][], options: PrintPdfOptions): AsyncGenerator<Uint8Array> {
+export async function* imposePrintChunks(data: Uint8Array, chunks: Array<Array<number[] | PrintSide>>, options: PrintPdfOptions): AsyncGenerator<Uint8Array> {
   const source = await PDFDocument.load(data)
   await preparePrintAnnotations(source, options)
-  for (const sides of chunks) yield (await createImposedPrintJobFromSource(source, sides, options)).data
+  for (const sides of chunks) yield (await createImposedPrintJobFromSource(source, sides.map(side => Array.isArray(side) ? { pages: side } : side), options)).data
 }
 
 export async function imposePdfForPrint(data: Uint8Array, pageIndices: number[], options: PrintPdfOptions): Promise<Uint8Array> {

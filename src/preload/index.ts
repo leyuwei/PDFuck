@@ -95,6 +95,7 @@ const api: DesktopApi = {
   setInterfaceLanguage: (language) => ipcRenderer.send('app:set-interface-language', language),
   windowMinimize: () => ipcRenderer.send('window:minimize'),
   windowToggleMaximize: () => ipcRenderer.send('window:toggle-maximize'),
+  titlebarContainsCursor: (bounds) => ipcRenderer.invoke('window:titlebar-cursor', bounds),
   windowClose: () => ipcRenderer.send('window:close'),
   windowIsMaximized: () => ipcRenderer.invoke('window:is-maximized'),
   windowIsFullScreen: () => ipcRenderer.invoke('window:is-full-screen'),

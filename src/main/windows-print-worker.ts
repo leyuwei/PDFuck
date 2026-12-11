@@ -60,7 +60,7 @@ async function print({ appPath, dll, files, name, printer, options, requested, o
     try {
       const offset = (field: string) => koffi.offsetof(api.DEVMODEW, 'dm' + field)
       const layout = { fields: offset('Fields'), duplex: offset('Duplex'), copies: offset('Copies'),
-        orientation: offset('Orientation'), paper: offset('PaperSize'), collate: offset('Collate') }
+        orientation: offset('Orientation'), paper: offset('PaperSize'), paperWidth: offset('PaperWidth'), paperLength: offset('PaperLength'), collate: offset('Collate') }
       const bytes = loadMode(null, handle, printer, null, null, 0)
       if (bytes < layout.collate + 2) throw new Error('Invalid driver DEVMODE size')
       const mode = Buffer.alloc(bytes)

@@ -21,9 +21,9 @@ button.danger:hover:not(:disabled) { background: #fff1f2; border-color: #e59aa0;
 .app-logo { width: 30px; height: 30px; flex: 0 0 30px; display: block; }
 .brand-wordmark { display: block; height: calc(var(--ui-font-body) * 1.5); width: auto; }
 .document-title { min-width: 0; flex: 1; display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; font-size: var(--ui-font-body); font-weight: 650; }
-.document-title:has(.document-title-copy) { position: relative; min-height: 30px; container-type: inline-size; -webkit-app-region: no-drag; }
-.document-title-copy { position: absolute; inset-inline-end: 0; top: 50%; transform: translateY(-50%); display: inline-flex; gap: 5px; align-items: center; justify-content: center; width: max-content; max-width: 100%; min-width: 0; height: 26px; padding: 0 5px; font-size: var(--ui-font-small); opacity: 0; pointer-events: none; transition: opacity .12s ease; }
-.document-title:hover .document-title-copy, .document-title-copy:focus-visible { opacity: 1; pointer-events: auto; }
+.document-title:has(.document-title-copy) { position: relative; min-height: 30px; container-type: inline-size; }
+.titlebar .document-title-copy { position: absolute; inset-inline-end: 0; top: 50%; transform: translateY(-50%); display: inline-flex; gap: 5px; align-items: center; justify-content: center; width: max-content; max-width: 100%; min-width: 0; height: 26px; padding: 0 5px; font-size: var(--ui-font-small); opacity: 0; pointer-events: none; -webkit-app-region: drag; transition: opacity .12s ease; }
+.document-title[data-copy-hover] .document-title-copy, .document-title-copy:focus-visible { opacity: 1; pointer-events: auto; -webkit-app-region: no-drag; }
 .document-title-copy svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .document-title-copy span { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @container (min-width: 180px) { .document-title-copy span { display: inline; } }

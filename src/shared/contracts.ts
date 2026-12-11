@@ -46,6 +46,8 @@ export interface PageArrangement {
   blanks?: BlankPages
 }
 export interface LargePdfOutput extends PageArrangement {
+  splitAt?: number[]
+  sourceName?: string
   sourceId: string
   format?: 'pdf' | 'eps'
   separate?: boolean
@@ -156,8 +158,19 @@ export interface PrinterDescriptor {
   supportsDuplex: boolean | null
 }
 
+export type PrintPaperPreset = 'A4' | 'A3' | 'A5' | 'Letter' | 'Legal' | 'Tabloid'
+export type PrintScaleMode = 'fit' | 'width' | 'height' | 'fill'
+export interface PrintMargins { top: number; right: number; bottom: number; left: number }
+
 export interface PrintPdfOptions {
-  pageSize: 'A4' | 'A3' | 'A5' | 'Letter' | 'Legal' | 'Tabloid'
+  pageSize: PrintPaperPreset | 'custom'
+  /** Physical dimensions and margins in millimetres. */
+  customPaper?: { width: number; height: number }
+  margins?: PrintMargins
+  scaleMode?: PrintScaleMode
+  /** Physical position in a row-major 3 × 3 grid. */
+  anchor?: number
+  smartSplit?: boolean
   /** Auto resolves the orientation independently for every imposed sheet. */
   orientation: 'auto' | 'portrait' | 'landscape'
   duplex: 'simplex' | 'longEdge' | 'shortEdge'
@@ -193,6 +206,7 @@ export interface ExportPage {
 }
 
 export interface ExportRequest {
+  split?: boolean
   format: ExportFormat
   /** For EPS, each page contains a single-page PDF for vector conversion in the main process. */
   pages: ExportPage[]
@@ -364,6 +378,7 @@ export interface DesktopApi {
   setInterfaceLanguage(language: InterfaceLanguage): void
   windowMinimize(): void
   windowToggleMaximize(): void
+  titlebarContainsCursor(bounds: { x: number; y: number; width: number; height: number }): Promise<boolean>
   windowClose(): void
   windowIsMaximized(): Promise<boolean>
   onWindowMaximized(callback: (maximized: boolean) => void): () => void

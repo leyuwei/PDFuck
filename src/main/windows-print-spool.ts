@@ -36,6 +36,8 @@ interface DeviceModeLayout {
   copies: number
   orientation: number
   paper: number
+  paperWidth?: number
+  paperLength?: number
   collate: number
 }
 
@@ -44,8 +46,15 @@ const DM_DUPLEX = 0x1000
 
 /** Edit the public fields in place and leave driver-private bytes intact. */
 export function configureDeviceMode(mode: Buffer, layout: DeviceModeLayout, options: NativePrintJobOptions) {
-  const fields = 0x1 | 0x2 | DM_COPIES | DM_DUPLEX | 0x8000
-  mode.writeUInt32LE((mode.readUInt32LE(layout.fields) | fields) >>> 0, layout.fields)
+  const dimensions = options.paperDimensions
+  const fields = 0x1 | DM_COPIES | DM_DUPLEX | 0x8000
+  const mediaFields = 0x2 | 0x4 | 0x8
+  const previous = mode.readUInt32LE(layout.fields)
+  mode.writeUInt32LE(((previous & ~mediaFields) | fields | (dimensions ? 0xc : 0x2)) >>> 0, layout.fields)
+  if (dimensions) {
+    mode.writeInt16LE(Math.round(dimensions.width / 100), layout.paperWidth!)
+    mode.writeInt16LE(Math.round(dimensions.height / 100), layout.paperLength!)
+  }
   mode.writeInt16LE(options.orientation, layout.orientation)
   mode.writeInt16LE(options.paperSize, layout.paper)
   mode.writeInt16LE(options.duplex, layout.duplex)
@@ -55,6 +64,11 @@ export function configureDeviceMode(mode: Buffer, layout: DeviceModeLayout, opti
 
 export function validateDeviceMode(mode: Buffer, layout: DeviceModeLayout, options: NativePrintJobOptions) {
   const fields = mode.readUInt32LE(layout.fields)
+  if (options.paperDimensions && ((fields & 0xc) !== 0xc ||
+    mode.readInt16LE(layout.paperWidth!) !== Math.round(options.paperDimensions.width / 100) ||
+    mode.readInt16LE(layout.paperLength!) !== Math.round(options.paperDimensions.height / 100))) {
+    throw new Error('The driver did not accept the requested custom paper dimensions')
+  }
   if (fields & DM_DUPLEX ? mode.readInt16LE(layout.duplex) !== options.duplex : options.duplex !== 1) {
     throw new Error('The driver did not accept the requested duplex setting')
   }

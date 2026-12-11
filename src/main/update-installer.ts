@@ -53,6 +53,13 @@ source="$mount/PDFuck.app"
 /usr/bin/codesign --verify --deep --strict "$source"
 /usr/bin/file -b "$source/Contents/MacOS/PDFuck" | /usr/bin/grep -w ${arch==='arm64'?'arm64':'x86_64'} >/dev/null
 if [[ "$mode" == --check ]]; then exit 0; fi
+# Close any remaining instances after validating the installer, before replacing the bundle.
+while read -r app_pid executable; do
+ case "$executable" in
+  "$running/Contents/MacOS/PDFuck"|*/PDFuck.app/Contents/MacOS/PDFuck)
+   /bin/kill -KILL "$app_pid" 2>/dev/null || ! /bin/kill -0 "$app_pid" 2>/dev/null ;;
+ esac
+done < <(/bin/ps -ww -axo pid=,comm=)
 work=$(/usr/bin/mktemp -d "$target.update.XXXXXX")
 backup="$work/previous.app"
 stage="$work/PDFuck.app"

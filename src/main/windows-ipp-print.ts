@@ -11,6 +11,7 @@ import { urfDocumentHeader, urfPage } from './urf-print'
 const exec = promisify(execFile)
 
 export async function windowsIppRasterPrinter(printer: string, options: PrintPdfOptions): Promise<IppRasterPrinter | null> {
+  if (options.pageSize === 'custom') return null
   // Use Windows' own queue-to-device binding. Require the IPP UUID to match before sending any document.
   const query = `
     $q = Get-Printer | Where-Object { $_.Name -ceq $env:PDFUCK_PRINT_DEVICE } | Select-Object -First 1

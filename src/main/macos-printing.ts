@@ -25,7 +25,10 @@ export async function printMacosDocument(qpdf: string, folder: string, files: st
       const sides = await largePdfPageCount(qpdf, oneCopy)
       let blankBack: string | undefined
       if (options.duplex !== 'simplex' && sides % 2 === 1) {
-        const [width, height] = PageSizes[options.pageSize]
+        const custom = options.customPaper
+        const [width, height] = options.pageSize === 'custom' && custom
+          ? [Math.min(custom.width, custom.height) * 72 / 25.4, Math.max(custom.width, custom.height) * 72 / 25.4]
+          : PageSizes[options.pageSize === 'custom' ? 'A4' : options.pageSize]
         const blank = await PDFDocument.create()
         blank.addPage(options.orientation === 'landscape' ? [height, width] : [width, height])
         blankBack = join(folder, 'copy-back.pdf')

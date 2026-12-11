@@ -8,7 +8,7 @@ import { normalizeTextSpacing } from '../../../shared/text-spacing'
 import type { PageGraphic } from './page-visuals'
 import type { MarginRegion } from './page-margins'
 
-export interface WordBox { text: string; rect: PdfRect; selectionRect?: PdfRect; visualRegion?: number; tableCell?: number; tableCellRect?: PdfRect; order: number; boundaries?: number[]; spaceAfter?: { text: string; width: number }; rtl?: boolean; baselineY?: number; lineBreakAfter?: boolean; column?: number; columnAmbiguous?: boolean; visualBlock?: number; textRun?: number; textRunRect?: PdfRect; columnBoundaries?: number[]; bodyBand?: number; rotated?: true }
+export interface WordBox { text: string; rect: PdfRect; selectionRect?: PdfRect; visualRegion?: number; tableCell?: number; tableCellRect?: PdfRect; order: number; boundaries?: number[]; spaceAfter?: { text: string; width: number }; rtl?: boolean; baselineY?: number; lineBreakAfter?: boolean; column?: number; columnAmbiguous?: boolean; visualBlock?: number; ruledEquation?: { top: number; bottom: number }; textRun?: number; textRunRect?: PdfRect; columnBoundaries?: number[]; bodyBand?: number; rotated?: true }
 export interface TextPosition { wordIndex: number; offset: number }
 export interface TextCaret extends TextPosition { x: number; y: number; height: number }
 export interface PdfFontDetails { name?: string; loadedName?: string; bold?: boolean; italic?: boolean; native?: NativeTextFont }
@@ -417,6 +417,10 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
     const useVisualBand = Boolean(visualBandIndices?.length)
     if (word?.tableCell !== undefined || word?.visualRegion !== words[anchor.wordIndex]?.visualRegion) continue
     // Column-major traversal must not pull the other half of an earlier spanning equation into body text.
+    const equation = word?.ruledEquation
+    if (equation && !startWord.ruledEquation && !endWord.ruledEquation &&
+      (equation.bottom <= Math.min(startWord.rect.y, endWord.rect.y) ||
+       equation.top >= Math.max(startWord.rect.y + startWord.rect.height, endWord.rect.y + endWord.rect.height))) continue
     if (!useStructuralBand && word?.visualBlock !== undefined && word.visualBlock !== startWord.visualBlock && word.visualBlock !== endWord.visualBlock && rowY(word) < minY && (order==='geometry'||word.columnAmbiguous)) continue
     if (!word || (order === 'geometry' && ((!useVisualBand && flowBounds !== undefined && !wordBelongsToFlow(word, flowBounds)) || (!useVisualBand && flowBounds === undefined && constrainedColumn !== undefined && word.column !== constrainedColumn) || (!useVisualBand && flowBounds === undefined && hasColumnEndpoints && word.columnAmbiguous && wordIndex !== start.wordIndex && wordIndex !== end.wordIndex)))) continue
     const chars = Array.from(selectionWordText(word)), count = Math.max(1, chars.length)
@@ -1262,11 +1266,44 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
       word.visualBlock=nextVisualBlock;captionOwnership.set(word,caption.column)
     });nextVisualBlock++ }
   }
+  // A full-width rule immediately beside a math cluster separates that display from column prose.
+  // Require math and visible ink on both sides of a gutter to avoid treating table rules or headers as equations.
+  for (const rule of openRules) {
+    if (ruledBands.some(band => rule.y >= band.top && rule.y <= band.bottom && Math.abs(band.left - rule.x) < medianHeight)) continue
+    const boundary = columnBoundaries.find(x => x - rule.x >= medianHeight * 7 && rule.x + rule.width - x >= medianHeight * 7)
+    if (boundary === undefined) continue
+    const rows = textRows.map(words => words.filter(word => word.visualRegion === undefined && !captionOwnership.has(word) &&
+      word.rect.x + word.rect.width > rule.x && word.rect.x < rule.x + rule.width)).filter(row => row.length)
+    for (const direction of [-1, 1]) {
+      const adjacent = rows.filter(row => (rowY(row[0]) - rule.y) * direction > 0)
+      if (direction < 0) adjacent.reverse()
+      const cluster: WordBox[] = []
+      let previous = rule.y
+      for (const row of adjacent) {
+        const y = rowY(row[0])
+        if (Math.abs(y - previous) > medianHeight * 2.1) break
+        const prose = row.filter(word => /^\p{L}{3,}$/u.test(word.text))
+        if (prose.length >= 3 && prose.reduce((width, word) => width + word.rect.width, 0) >= medianHeight * 6) break
+        cluster.push(...row)
+        previous = y
+      }
+      if (!cluster.some(word => equationWords.has(word)) ||
+        !cluster.some(word => word.rect.x + word.rect.width < boundary - medianHeight * 2) ||
+        !cluster.some(word => word.rect.x > boundary + medianHeight * 2)) continue
+      const equation = { top: Math.min(...cluster.map(word => word.rect.y)), bottom: Math.max(...cluster.map(word => word.rect.y + word.rect.height)) }
+      for (const word of cluster) {
+        word.ruledEquation = equation
+        word.visualBlock = nextVisualBlock
+        word.columnAmbiguous = true
+      }
+      nextVisualBlock++
+    }
+  }
   for (const region of override?.spanningRegions || []) {
     if (!Number.isFinite(region.top) || !Number.isFinite(region.bottom) || region.bottom <= region.top) continue
     const regionWords = words.filter((word) => word.rect.y < region.bottom && word.rect.y + word.rect.height > region.top)
     if (!regionWords.length) continue
-    regionWords.forEach((word) => { word.visualBlock = nextVisualBlock })
+    regionWords.forEach((word) => { word.visualBlock = nextVisualBlock; delete word.ruledEquation })
     nextVisualBlock += 1
   }
   const ordered = columns.flatMap((column) => column.runs

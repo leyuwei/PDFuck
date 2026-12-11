@@ -130,6 +130,19 @@
     border-radius: 4px;
   }
 
+  /* A leading icon centers on the title row even when the text uses baseline alignment. */
+  & > :is(div, span):has(> :first-child:is(svg, [aria-hidden="true"])) { align-items: center; }
+  & > :first-child:is(div, span)[aria-hidden="true"],
+  & > :is(div, span) > :first-child:is(div, span)[aria-hidden="true"],
+  & :is(.resource-title-icon, .page-manager-title-mark, .md-dialog-icon, .settings-window-heading > div > span) {
+    display: grid;
+    place-items: center;
+    align-self: center;
+    flex: 0 0 18px;
+    inline-size: 18px;
+    block-size: 18px;
+    line-height: 1;
+  }
   & :is(button, svg) { flex-shrink: 0; }
   & button {
     box-sizing: border-box;

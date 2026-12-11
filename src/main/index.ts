@@ -23,11 +23,12 @@ import type { LabReportRequest } from '../shared/contracts'
 import { cancelOcr, hasOcrJobs, recognizeOcrPage } from './ocr'
 import type { OcrPageRequest } from '../shared/ocr'
 import { convertPdfToEps, findPdfToCairo } from './eps-export'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, safeStorage, shell, utilityProcess, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, safeStorage, screen, shell, utilityProcess, type WebContents } from 'electron'
 import { PDFDocument } from 'pdf-lib'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, link, mkdir, mkdtemp, open, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { basename, delimiter, dirname, extname, join, parse, resolve } from 'node:path'
@@ -1033,6 +1034,40 @@ app.whenReady().then(async () => {
     pdfiumTail = next.catch(() => undefined)
     return next
   })
+  const saveSplitFiles = async (session: ReturnType<typeof requireWindowSession>, sourceName: string, count: number,
+    prepare: (folder: string, index: number, file: string) => Promise<void>) => {
+    const result = await dialog.showSaveDialog(session.window, {
+      title: nativeText(session.interfaceLanguage, 'page.saveSplit'),
+      defaultPath: `${parse(sourceName || 'document').name}-split.pdf`,
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    })
+    if (result.canceled || !result.filePath) return null
+    const selected = parse(result.filePath)
+    const folder = await mkdtemp(join(selected.dir, '.pdfuck-split-'))
+    const published: string[] = []
+    try {
+      const files = Array.from({ length: count }, (_, index) => join(folder, `${index + 1}.pdf`))
+      for (const [index, file] of files.entries()) await prepare(folder, index, file)
+      for (const [index, file] of files.entries()) {
+        const target = join(selected.dir, `${selected.name}_${String(index + 1).padStart(3, '0')}.pdf`)
+        try {
+          try { await link(file, target) }
+          catch (error) {
+            if (!['EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+            await copyFile(file, target, constants.COPYFILE_EXCL)
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('page.splitConflict')
+          throw error
+        }
+        published.push(target)
+      }
+      return published
+    } catch (error) {
+      await Promise.all(published.map(path => unlink(path).catch(() => undefined)))
+      throw error
+    } finally { await removePdfScratch(folder) }
+  }
   ipcMain.handle('pdf:large-write', async (event, request: LargePdfOutput) => {
     const session = requireWindowSession(event.sender)
     const confirmSource = () => pdfRangeFiles.currentPath(event.sender.id, request.sourceId)
@@ -1042,6 +1077,19 @@ app.whenReady().then(async () => {
       throw new Error('pdf.largeInvalidPages')
     }
     const command = qpdfCommand()
+    if (request.splitAt) {
+      const { pages, splitAt } = request
+      if (format !== 'pdf' || !pages?.length || !splitAt.length ||
+        splitAt.some((cut, index) => !Number.isInteger(cut) || cut <= (splitAt[index - 1] ?? 0) || cut >= pages.length)) throw new Error('pdf.largeInvalidPages')
+      const boundaries = [0, ...splitAt, pages.length]
+      const stages = pdfRangeFiles.stagedPages(event.sender.id, request.sourceId)
+      return saveSplitFiles(session, request.sourceName || parse(input).base, boundaries.length - 1, async (folder, index, target) => {
+        const arranged = join(folder, 'arranged.pdf')
+        if (!index) await writeLargeOutput(command, input, arranged, request, confirmSource, stages)
+        const group = Array.from({ length: boundaries[index + 1] - boundaries[index] }, (_, offset) => boundaries[index] + offset)
+        await writeLargeOutput(command, arranged, target, { pages: group }, confirmSource)
+      })
+    }
     if (request.pages) largePageNumbers(request.pages, await largePdfPageCount(command, input))
     const eps = format === 'eps' ? findPdfToCairo(process.resourcesPath) : undefined
     if (format === 'eps' && !eps) throw new Error('ui.epsNeedsPoppler')
@@ -1274,6 +1322,11 @@ app.whenReady().then(async () => {
     const session = requireWindowSession(event.sender)
     const window = session.window
     if (!['pdf', 'png', 'jpg', 'eps'].includes(request.format)) throw new Error('不支持的导出格式。')
+    if (request.split) {
+      if (request.format !== 'pdf' || request.pages.length < 2 || request.pages.some(page => !(page.data instanceof Uint8Array) || !page.data.length)) throw new Error('pdf.largeInvalidPages')
+      return saveSplitFiles(session, request.sourceName, request.pages.length,
+        (_folder, index, target) => writeFile(target, request.pages[index].data))
+    }
     const epsCommand = request.format === 'eps' ? findPdfToCairo(process.resourcesPath) : undefined
     if (request.format === 'eps' && !epsCommand) throw new Error('ui.epsNeedsPoppler')
     const stem = parse(request.sourceName || 'document').name
@@ -1377,6 +1430,15 @@ app.whenReady().then(async () => {
     session.dirty = Boolean(state.dirty); session.hasDocument = Boolean(state.hasDocument); session.encrypted = Boolean(state.encrypted)
     session.documentCount = Number.isInteger(state.documentCount) ? Math.max(0, Math.min(1000, state.documentCount!)) : Number(session.hasDocument)
     session.window.setTitle(nativeWindowTitle(session, session.interfaceLanguage))
+  })
+  ipcMain.handle('window:titlebar-cursor', (event, bounds: Parameters<DesktopApi['titlebarContainsCursor']>[0]) => {
+    const window = requireMainWindow(event.sender)
+    if (!window.isFocused() || !bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return false
+    const origin = window.getContentBounds()
+    const zoom = event.sender.getZoomFactor()
+    const cursor = screen.getCursorScreenPoint()
+    const x = (cursor.x - origin.x) / zoom, y = (cursor.y - origin.y) / zoom
+    return x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
   })
   ipcMain.on('window:minimize', (event) => requireMainWindow(event.sender).minimize())
   ipcMain.on('window:toggle-maximize', (event) => { const window = requireMainWindow(event.sender); window.isMaximized() ? window.unmaximize() : window.maximize() })

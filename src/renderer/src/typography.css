@@ -40,7 +40,7 @@ button br { display: none; }
 .left-dock { transition: none; }
 .nav-rail { flex-shrink: 0; }
 .nav-rail button { height: auto; min-height: 76px; flex: none; padding: 12px 6px; }
-.nav-module-label { min-width: 0; max-width: 100%; font-size: var(--ui-font-small); line-height: 1.4; text-align: center; white-space: normal; overflow-wrap: anywhere; }
+.nav-module-label { min-width: 0; max-width: 100%; font-size: var(--ui-font-small); line-height: 1.4; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tool-panel { width: var(--ui-tool-panel-width); flex-basis: var(--ui-tool-panel-width); padding: 18px 14px; }
 .tool-panel .tool-button, .tool-panel-action { height: auto; min-height: 52px; }
 .tool-panel .window-scroll-body { scrollbar-gutter: stable; }
@@ -48,7 +48,7 @@ button br { display: none; }
 .annotation-summary-grid button { height: auto; min-height: 52px; }
 .annotation-summary-grid button span { overflow-wrap: anywhere; }
 .rich-editor-toolbar { row-gap: 8px; }
-.tool-panel .interface-size-action { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; }
+.tool-panel .interface-size-action { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: var(--language-picker-height, 36px); min-height: 0; padding-block: 0; margin-top: 18px; }
 .interface-size-action > span { min-width: 0; }
 .interface-size-action > output { flex: none; max-width: 48%; padding: 3px 8px; border-radius: 6px; background: var(--theme-accent-faint, #f1f4fb); color: var(--theme-accent-strong, #3157d5); font-size: var(--ui-font-small); text-align: center; white-space: normal; overflow-wrap: anywhere; }
 .interface-size-backdrop, .interface-size-backdrop * { -webkit-app-region: no-drag; }

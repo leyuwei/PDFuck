@@ -1,9 +1,11 @@
 import { RatioInput } from './RatioInput'
+import { PickerChevron } from './PickerChevron'
 import { AnnotationEditSplit } from './AnnotationEditSplit'
 import { normalizeCopiedText } from '../lib/clipboard-text'
 import { addTextStyle, loadAddTextStyle, saveAddTextStyle } from '../lib/text-preferences'
 import { ReleaseNotes } from './ReleaseNotes'
 import { useFloatingWindow } from '../lib/floating-window'
+import { ContextMenu } from './ContextMenu'
 import { ScrollWindow } from './ScrollWindow'
 import type { AnnotationSuggestionEditor } from './AnnotationLab'
 import { useAnnotationView, saveAnnotationView } from '../lib/annotation-preferences'
@@ -17,13 +19,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AnnotationKind, AnnotationReply, PageNumberSettings, TextStyle, WatermarkSettings } from '../types'
 import { fontCssFamily, fontOptionsFor, normalizeFontFamily } from '../lib/text-fonts'
 import { nativePagePreferred, paintNativePdfPage } from '../lib/range-page-render'
-import type { BlankPages, PdfRangeSource, PdfImportFile, PrinterDescriptor, PrintPdfOptions, RecentPdf, UpdateCheckResult } from '../../../shared/contracts'
-import { allPageIndices, compactPageSelection, parsePageSelection } from '../lib/page-selection'
+import type { BlankPages, PdfRangeSource, PdfImportFile, PrinterDescriptor, PrintMargins, PrintPdfOptions, PrintScaleMode, RecentPdf, UpdateCheckResult } from '../../../shared/contracts'
+import { allPageIndices, compactPageSelection, parsePageSelection, storyboardSplitPositions } from '../lib/page-selection'
 import { DEFAULT_ANNOTATION_COLOR } from '../lib/annotation-style'
 import { AnnotationColorPicker, AnnotationReplyPicker } from './AnnotationControls'
 import { AnnotationMode, getDocument, PDFJS_CANVAS_MAX_AREA_IN_BYTES, type PDFDocumentProxy, type PDFPageProxy } from '../lib/pdfjs'
 import { renderPrintPage } from '../lib/print-page-render'
-import { createImposedPrintJob, DEFAULT_PRINT_PDF_OPTIONS, printCellsForSheet, printPaperSize, planPrintSides, printSheetOrientation, type ResolvedPrintOrientation } from '../lib/print-layout'
+import { createImposedPrintSides, DEFAULT_PRINT_MARGIN_MM, DEFAULT_PRINT_PDF_OPTIONS, printCellsForSheet, printPaperSize, planPrintLayout, printSheetOrientation, validPrintMargins, type PrintSide, type ResolvedPrintOrientation } from '../lib/print-layout'
 import { t, translateUiText, ui, useInterfaceLanguage } from '../lib/i18n'
 import { DEFAULT_PAGE_NUMBER_SETTINGS, formatPageNumber, validatePageNumberTemplate } from '../lib/page-numbers'
 import { DEFAULT_WATERMARK_SETTINGS, validateWatermarkSettings, watermarkTiles } from '../lib/watermarks'
@@ -223,7 +225,7 @@ function normalizedPageRotation(value: number): number { return ((Math.round(val
 /** A storyboard workspace: final card order is the PDF order, selected cards are removed. */
 export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount, currentPage, readOnly = false, onNavigate, onCancel, onSubmit }: {
   data?: Uint8Array; sourceDocument?: PDFDocumentProxy; rangeSource?: PdfRangeSource; pageCount: number; currentPage: number; readOnly?: boolean
-  onNavigate?(page: number): void; onCancel(): void; onSubmit(pageOrder: number[], rotations: PageManagerRotations, blanks: BlankPages): void
+  onNavigate?(page: number): void; onCancel(): void; onSubmit(pageOrder: number[], rotations: PageManagerRotations, blanks: BlankPages, splitAt: number[]): void | Promise<void>
 }) {
   const language = useInterfaceLanguage()
   const initialOrder = useMemo(() => Array.from({ length: pageCount }, (_, index) => index), [pageCount])
@@ -231,6 +233,9 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
   const [removed, setRemoved] = useState<Set<number>>(() => new Set<number>())
   const [rotations, setRotations] = useState<PageManagerRotations>({})
   const [blanks, setBlanks] = useState<BlankPages>({})
+  const [splitBefore, setSplitBefore] = useState(new Set<number>())
+  const [gap, setGap] = useState<{ x: number; y: number; index: number }>()
+  const [applying, setApplying] = useState(false)
   const [zoom, setZoom] = useState(100)
   const [windowIndex, setWindowIndex] = useState(() => Math.floor(currentPage / PAGE_MANAGER_WINDOW_SIZE))
   const [jumpValue, setJumpValue] = useState('')
@@ -246,9 +251,10 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
   const visibleOrder = order.slice(visibleStart, visibleStart + PAGE_MANAGER_WINDOW_SIZE)
   const { thumbnails, sizes, failed, retry } = usePrintThumbnails(data, visibleOrder.filter(page => page < pageCount), 360, 460, sourceDocument, rangeSource ? 1 : 2, rangeSource)
   const kept = order.filter((page) => !removed.has(page))
+  const splitAt = storyboardSplitPositions(order, removed, splitBefore)
   const reordered = order.some((page, index) => page !== initialOrder[index])
   const orientationChanged = Object.values(rotations).some((rotation) => normalizedPageRotation(rotation) !== 0)
-  const hasChanges = reordered || removed.size > 0 || orientationChanged
+  const hasChanges = reordered || removed.size > 0 || orientationChanged || splitBefore.size > 0
   const focusedPosition = Math.max(0, order.indexOf(focusedPage))
   const sizeFor = (page: number) => {
     const size = blanks[page] ?? sizes[page]
@@ -280,16 +286,53 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
   }, [])
 
   const focusPage = (page: number) => { setFocusedPage(page); setMoveValue('') }
-  const insertBlank = (placement: PageManagerDropPlacement) => {
-    if (!focusedSize || removed.has(focusedPage)) return
+  const insertBlank = (placement: PageManagerDropPlacement, page = focusedPage) => {
+    const size = sizeFor(page)
+    if (!size || removed.has(page)) return
     const id = pageCount + Object.keys(blanks).length
-    const position = focusedPosition + (placement === 'after' ? 1 : 0)
-    setBlanks(current => ({ ...current, [id]: focusedSize }))
+    const position = order.indexOf(page) + (placement === 'after' ? 1 : 0)
+    setBlanks(current => ({ ...current, [id]: size }))
     setOrder(current => [...current.slice(0, position), id, ...current.slice(position)])
     setWindowIndex(Math.floor(position / PAGE_MANAGER_WINDOW_SIZE))
     revealPage.current = id
     focusPage(id)
   }
+  const showGapMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (readOnly || applying) return
+    const candidates = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-page-manager-page]'))
+    const rtl = language === 'ar'
+    let best: { index: number; distance: number } | undefined
+    for (const [offset, card] of candidates.entries()) {
+      const bounds = card.getBoundingClientRect()
+      if (event.clientY < bounds.top - 4 || event.clientY > bounds.bottom + 4) continue
+      const leading = rtl ? bounds.right : bounds.left
+      const trailing = rtl ? bounds.left : bounds.right
+      for (const [index, edge] of [[visibleStart + offset, leading], [visibleStart + offset + 1, trailing]]) {
+        const distance = Math.abs(event.clientX - edge)
+        if (!best || distance < best.distance) best = { distance, index }
+      }
+    }
+    if (!best) return
+    event.preventDefault()
+    setGap({ x: event.clientX, y: event.clientY, index: best.index })
+  }
+  const toggleSplit = (page: number) => {
+    setSplitBefore(current => {
+      const next = new Set(current)
+      if (next.has(page)) next.delete(page)
+      else next.add(page)
+      return next
+    })
+    setGap(undefined)
+  }
+  const apply = async () => {
+    setApplying(true)
+    try {
+      await onSubmit(kept, Object.fromEntries(kept.filter(page => rotations[page]).map(page => [page, rotations[page]])),
+        Object.fromEntries(kept.filter(page => blanks[page]).map(page => [page, blanks[page]])), splitAt)
+    } finally { setApplying(false) }
+  }
+
   const goToWindow = (nextWindow: number) => {
     const normalized = Math.max(0, Math.min(windowCount - 1, nextWindow))
     setWindowIndex(normalized)
@@ -349,6 +392,7 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
   }
   const resetChanges = () => {
     setOrder(initialOrder)
+    setSplitBefore(new Set())
     setRemoved(new Set())
     setRotations({})
     setBlanks({})
@@ -453,13 +497,14 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
           <button type="button" disabled={!validRemovalRange} onClick={markRemovalRange}><PageManagerIcon name="trash" /><span>{t('page.managerMarkRange')}</span></button>
           <small>{parsedRemovalRange.invalid.length ? t('page.rangeInvalid', { value: parsedRemovalRange.invalid.join('、') }) : t('page.managerBatchRangeHint')}</small>
         </div>}
-        <div ref={galleryRef} className="page-manager-grid" aria-label={t('page.managerStoryboard')} style={{ '--manager-zoom': zoom / 100 } as React.CSSProperties}>
+        <div ref={galleryRef} className="page-manager-grid" onContextMenu={showGapMenu} aria-label={t('page.managerStoryboard')} style={{ '--manager-zoom': zoom / 100 } as React.CSSProperties}>
           {visibleOrder.map((page, visibleIndex) => {
             const index = visibleStart + visibleIndex
             const isRemoved = removed.has(page)
             const rotation = normalizedPageRotation(rotations[page] || 0)
             const dropClass = dragVisual?.targetPage === page && dragVisual.placement ? ` drop-${dragVisual.placement}` : ''
             return <article key={page} data-page-manager-page={page} className={`page-manager-card${isRemoved ? ' removed' : ''}${focusedPage === page ? ' focused' : ''}${dragVisual?.page === page ? ' dragging' : ''}${dropClass}`} onClick={() => focusPage(page)}>
+              {!readOnly && splitBefore.has(page) && <button type="button" className="page-manager-split-marker" title={t('page.removeSplit')} aria-label={t('page.removeSplit')} onClick={event => { event.stopPropagation(); toggleSplit(page) }} />}
               {!readOnly && <div className="page-manager-card-top">
                 <button type="button" className="page-manager-drag-handle" title={t('page.managerDragHandle')} aria-label={t('page.managerDragHandle', { position: index + 1 })} onClick={() => focusPage(page)} onKeyDown={(event) => handleDragKey(event, page)} onPointerDown={(event) => beginPointerDrag(event, page)} onPointerMove={continuePointerDrag} onPointerUp={(event) => finishPointerDrag(event)} onPointerCancel={(event) => finishPointerDrag(event, false)} onLostPointerCapture={() => { if (pointerDrag.current?.page === page) { pointerDrag.current = undefined; setDragVisual(undefined) } }}><PageManagerIcon name="grip" /><span>{t('page.managerPosition', { position: index + 1 })}</span></button>
                 <button type="button" className="page-manager-remove-toggle" aria-pressed={isRemoved} title={isRemoved ? t('page.managerRestorePage') : t('page.managerRemovePage')} aria-label={isRemoved ? t('page.managerRestorePage') : t('page.managerRemovePage')} onClick={(event) => { event.stopPropagation(); toggleRemoved(page) }}>{isRemoved ? <PageManagerIcon name="restore" /> : <PageManagerIcon name="trash" />}</button>
@@ -497,12 +542,21 @@ export function PageManagerDialog({ data, sourceDocument, rangeSource, pageCount
       </aside>
     </div>
 
+    {gap && <ContextMenu x={gap.x} y={gap.y} onClose={() => setGap(undefined)}>
+      <button type="button" disabled={![order[gap.index], order[gap.index - 1]].some(page => !removed.has(page) && sizeFor(page))} onClick={() => {
+        const following = order[gap.index]
+        if (!removed.has(following) && sizeFor(following)) insertBlank('before', following)
+        else insertBlank('after', order[gap.index - 1])
+        setGap(undefined)
+      }}>{t('page.insertBlank')}</button>
+      <button type="button" disabled={gap.index === 0 || gap.index === order.length} onClick={() => toggleSplit(order[gap.index])}>{t(splitBefore.has(order[gap.index]) ? 'page.removeSplit' : 'page.markSplit')}</button>
+    </ContextMenu>}
     {dragVisual && <div className="page-manager-drag-preview" style={{ left: dragVisual.x, top: dragVisual.y }}><PageManagerIcon name="grip" /><span>{blanks[dragVisual.page] ? pageLabel(dragVisual.page) : t('page.managerDraggingPage', { page: dragVisual.page + 1 })}</span></div>}
     <footer className="page-manager-footer">
-      {!readOnly && <div className={`page-manager-summary${kept.length ? hasChanges ? ' changed' : '' : ' invalid'}`}><span aria-hidden="true" /><div><b>{!kept.length ? t('page.managerInvalid') : hasChanges ? t('page.managerSummaryChanged', { keep: kept.length, remove: removed.size }) : t('page.managerSummaryClean')}</b><small>{!kept.length ? t('page.managerInvalidHint') : hasChanges ? t('page.managerReordered') : t('page.managerReady')}</small></div></div>}
+      {!readOnly && <div className={`page-manager-summary${kept.length ? hasChanges ? ' changed' : '' : ' invalid'}`}><span aria-hidden="true" /><div><b>{!kept.length ? t('page.managerInvalid') : hasChanges ? t('page.managerSummaryChanged', { keep: kept.length, remove: removed.size }) : t('page.managerSummaryClean')}</b><small>{!kept.length ? t('page.managerInvalidHint') : splitAt.length ? t('page.splitCount', { count: splitAt.length + 1 }) : hasChanges ? t('page.managerReordered') : t('page.managerReady')}</small></div></div>}
       <div className="page-manager-footer-actions"><button type="button" onClick={onCancel}>{t(readOnly ? 'ui.close' : 'page.managerCancel')}</button>
         {readOnly ? <button type="button" className="primary" onClick={() => onNavigate?.(focusedPage)}>{t('pdf.openStoryboardPage')}</button>
-          : <button type="button" className="primary" disabled={!kept.length} onClick={() => onSubmit(kept, Object.fromEntries(kept.filter(page => rotations[page]).map(page => [page, rotations[page]])), Object.fromEntries(kept.filter(page => blanks[page]).map(page => [page, blanks[page]])))}>{t('page.managerApply')}</button>}</div>
+          : <button type="button" className="primary" disabled={!kept.length || applying} onClick={() => void apply()}>{t('page.managerApply')}</button>}</div>
     </footer>
   </ScrollWindow></div>
 }
@@ -656,10 +710,41 @@ function printPreviewCanvas(width: number, height: number) {
   return { canvas, context }
 }
 
-function useImposedPrintPreview(data: Uint8Array | undefined, pageIndices: number[], options: PrintPdfOptions, sourceDocument?: PDFDocumentProxy, rangeSource?: PdfRangeSource): ImposedPrintPreview {
+function usePrintPageSizes(data: Uint8Array | undefined, source: PDFDocumentProxy | undefined, pages: number[], enabled: boolean) {
+  const [state, setState] = useState<{ key: string; data?: Uint8Array; source?: PDFDocumentProxy; sizes: Map<number, { width: number; height: number }>; failed?: boolean }>()
+  const key = enabled ? pages.join(',') : ''
+  useEffect(() => {
+    if (!key) return
+    let active = true
+    const loading = source || !data ? undefined : getDocument({ data: data.slice() })
+    const load = async () => {
+      const document = source ?? await loading?.promise
+      if (!document) throw new Error('pdf.pageRenderFailed')
+      const requested = key.split(',').map(Number)
+      const sizes = new Map<number, { width: number; height: number }>()
+      let next = 0
+      await Promise.all(Array.from({ length: Math.min(4, requested.length) }, async () => {
+        while (active && next < requested.length) {
+          const index = requested[next++]
+          const page = await document.getPage(index + 1)
+          const { width, height } = page.getViewport({ scale: 1 })
+          sizes.set(index, { width, height })
+        }
+      }))
+      if (active) setState({ key, data, source, sizes })
+    }
+    void load().catch(() => { if (active) setState({ key, data, source, sizes: new Map(), failed: true }) })
+    return () => { active = false; void loading?.destroy().catch(() => undefined) }
+  }, [key, data, source])
+  return key && key === state?.key && data === state.data && source === state.source ? state : undefined
+}
+
+function useImposedPrintPreview(data: Uint8Array | undefined, side: PrintSide, options: PrintPdfOptions, sourceDocument?: PDFDocumentProxy, rangeSource?: PdfRangeSource): ImposedPrintPreview {
+  const { pages: pageIndices, tile } = side
   const [preview, setPreview] = useState<ImposedPrintPreview>({ loading: pageIndices.length > 0, failed: false, pixelWidth: 0, pixelHeight: 0 })
   const pageKey = pageIndices.join(',')
-  const optionsKey = [options.pageSize, options.orientation, options.multiPage, options.rows, options.columns, options.scale, options.frame, options.printAnnotations].join('|')
+  const tileKey = tile ? [tile.column, tile.row].join(',') : ''
+  const optionsKey = JSON.stringify(options)
   useEffect(() => {
     let active = true
     let task: ReturnType<typeof getDocument> | undefined
@@ -679,7 +764,7 @@ function useImposedPrintPreview(data: Uint8Array | undefined, pageIndices: numbe
       const bytes = rangeSource ? await window.desktop.readLargePdfPages(rangeSource.id, pageIndices) : data
       if (!bytes) throw new Error('pdf.largeOperationFailed')
       const indices = rangeSource ? pageIndices.map((_, index) => index) : pageIndices
-      const job = await createImposedPrintJob(bytes, indices, options)
+      const job = await createImposedPrintSides(bytes, [{ pages: indices, tile }], options)
       const orientation = job.orientations[0] || 'portrait'
       return withDocument(job.data, async (document) => {
         const page = await document.getPage(1)
@@ -705,19 +790,26 @@ function useImposedPrintPreview(data: Uint8Array | undefined, pageIndices: numbe
       const { canvas, context } = printPreviewCanvas(width * scale, height * scale)
       context.fillStyle = '#fff'
       context.fillRect(0, 0, canvas.width, canvas.height)
-      for (const cell of printCellsForSheet(sizes, 0, options, orientation)) {
+      for (const cell of printCellsForSheet(sizes, 0, options, orientation, tile)) {
         const page = pages[cell.pageIndex]
-        const viewport = page.getViewport({ scale: cell.width * scale / sizes[cell.pageIndex].width })
+        const sourceSize = sizes[cell.pageIndex]
+        const viewport = page.getViewport({ scale: Math.min(cell.width * scale / sourceSize.width, 4096 / Math.max(sourceSize.width, sourceSize.height)) })
         const raster = printPreviewCanvas(viewport.width, viewport.height)
         await renderPrintPage(page, raster.canvas, viewport, options.printAnnotations === true,
           rangeSource ? { source: rangeSource, pageCount: document.numPages } : undefined)
         const x = cell.x * scale, y = (height - cell.y - cell.height) * scale
+        const { area } = cell
+        context.save()
+        context.beginPath()
+        context.rect(area.x * scale, (height - area.y - area.height) * scale, area.width * scale, area.height * scale)
+        context.clip()
         context.drawImage(raster.canvas, x, y, cell.width * scale, cell.height * scale)
         if (options.frame) {
           context.strokeStyle = '#a3aeba'
           context.lineWidth = .65 * scale
           context.strokeRect(x, y, cell.width * scale, cell.height * scale)
         }
+        context.restore()
         raster.canvas.width = 0
       }
       return { canvas, orientation }
@@ -737,17 +829,28 @@ function useImposedPrintPreview(data: Uint8Array | undefined, pageIndices: numbe
       void task?.destroy().catch(() => undefined)
       task = undefined
     }
-  }, [data, optionsKey, pageKey, sourceDocument, rangeSource])
+  }, [data, optionsKey, pageKey, tileKey, sourceDocument, rangeSource])
   return preview
 }
 
-export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, currentPage, printers, printersLoading, printerError, onRefreshPrinters, onOpenPrinterSettings, onCancel, onSubmit }: { data?: Uint8Array; sourceDocument?: PDFDocumentProxy; rangeSource?: PdfRangeSource; pageCount: number; currentPage: number; printers: PrinterDescriptor[]; printersLoading: boolean; printerError?: string; onRefreshPrinters(): void; onOpenPrinterSettings?(printerName: string): Promise<void>; onCancel(): void; onSubmit(pages: number[], options: PrintPdfOptions, printerName: string): void }) {
+const marginEdges = ['top', 'right', 'bottom', 'left'] as const
+const anchorLabels = ['topLeft', 'top', 'topRight', 'left', 'center', 'right', 'bottomLeft', 'bottom', 'bottomRight'] as const
+
+export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, currentPage, printers, printersLoading, printerError, onRefreshPrinters, onOpenPrinterSettings, onCancel, onSubmit }: { data?: Uint8Array; sourceDocument?: PDFDocumentProxy; rangeSource?: PdfRangeSource; pageCount: number; currentPage: number; printers: PrinterDescriptor[]; printersLoading: boolean; printerError?: string; onRefreshPrinters(): void; onOpenPrinterSettings?(printerName: string): Promise<void>; onCancel(): void; onSubmit(pages: number[], options: PrintPdfOptions, printerName: string, sides: PrintSide[]): void }) {
   const floating = useFloatingWindow(true, false, { storageKey: 'pdfuck.print-window.v1', minWidth: 550, minHeight: 300 })
   const allPages = allPageIndices(pageCount)
   const [selected, setSelected] = useState<Set<number>>(() => new Set(allPages))
   const [manual, setManual] = useState(() => compactPageSelection(allPages))
   const [sheetIndex, setSheetIndex] = useState(0)
   const [pageSize, setPageSize] = useState<PrintPdfOptions['pageSize']>(DEFAULT_PRINT_PDF_OPTIONS.pageSize)
+  const [customWidth, setCustomWidth] = useState('210')
+  const [customHeight, setCustomHeight] = useState('297')
+  const [marginPreset, setMarginPreset] = useState('default')
+  const [marginValues, setMarginValues] = useState<Record<keyof PrintMargins, string>>({ top: '8.5', right: '8.5', bottom: '8.5', left: '8.5' })
+  const [scaleMode, setScaleMode] = useState<PrintScaleMode>('fit')
+  const [anchor, setAnchor] = useState(4)
+  const anchorTrigger = useRef<HTMLButtonElement>(null)
+  const [smartSplit, setSmartSplit] = useState(false)
   const [orientation, setOrientation] = useState<PrintPdfOptions['orientation']>(DEFAULT_PRINT_PDF_OPTIONS.orientation)
   const [duplex, setDuplex] = useState<PrintPdfOptions['duplex']>(DEFAULT_PRINT_PDF_OPTIONS.duplex)
   const [copies, setCopies] = useState(DEFAULT_PRINT_PDF_OPTIONS.copies)
@@ -769,7 +872,6 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
   const ascendingPages = useMemo(() => [...selected].sort((a, b) => a - b), [selected])
   const pages = ascendingPages
   const selectedPrinter = printers.find((printer) => printer.name === printerName)
-  const valid = pages.length > 0 && invalid.length === 0 && Boolean(selectedPrinter) && !printersLoading
   const replace = (nextPages: number[]) => {
     const normalized = [...new Set(nextPages)].sort((a, b) => a - b)
     setSelected(new Set(normalized)); setManual(compactPageSelection(normalized)); setSheetIndex(0)
@@ -779,8 +881,22 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
     const result = parsePageSelection(value, pageCount)
     if (!result.invalid.length) { setSelected(new Set(result.pages)); setSheetIndex(0) }
   }
-  const options = useMemo<PrintPdfOptions>(() => ({ pageSize, orientation, duplex, copies, quality, multiPage, rows, columns, scale, frame, grayscale, reverseOrder, printAnnotations }), [pageSize, orientation, duplex, copies, quality, multiPage, rows, columns, scale, frame, grayscale, reverseOrder, printAnnotations])
-  const sides = useMemo(() => planPrintSides(pages, options), [pages, options])
+  const customValid = pageSize !== 'custom' || [Number(customWidth), Number(customHeight)].every(value => value >= 25 && value <= 1200)
+  const options = useMemo<PrintPdfOptions>(() => {
+    const margin = marginPreset === 'none' ? 0 : marginPreset === 'narrow' ? 5 : marginPreset === 'wide' ? 15 : DEFAULT_PRINT_MARGIN_MM
+    const margins = Object.fromEntries(marginEdges.map(edge => [edge, marginPreset === 'custom' ? Number(marginValues[edge]) : margin])) as unknown as PrintMargins
+    return { pageSize, customPaper: pageSize === 'custom' && customValid ? { width: Number(customWidth), height: Number(customHeight) } : undefined,
+      margins, orientation, duplex, copies, quality, multiPage, rows, columns, scale, scaleMode, anchor, smartSplit, frame, grayscale, reverseOrder, printAnnotations }
+  }, [pageSize, customValid, customWidth, customHeight, marginPreset, marginValues, orientation, duplex, copies, quality, multiPage, rows, columns, scale, scaleMode, anchor, smartSplit, frame, grayscale, reverseOrder, printAnnotations])
+  const marginsValid = validPrintMargins(options) && (marginPreset !== 'custom' || marginEdges.every(edge => marginValues[edge] !== ''))
+  const needsSizes = customValid && marginsValid && (scaleMode === 'width' || scaleMode === 'height' || scaleMode === 'fit' && scale > 100)
+  const sizeState = usePrintPageSizes(data, sourceDocument, pages, needsSizes)
+  const previewOptions = marginsValid ? options : { ...options, margins: undefined }
+  const { sides, overflow, tooMany } = useMemo(() => planPrintLayout(pages, previewOptions, sizeState?.sizes ?? new Map()), [pages, previewOptions, sizeState])
+  const pendingLayout = needsSizes && pages.length > 0 && !sizeState
+  const valid = pages.length > 0 && !invalid.length && Boolean(selectedPrinter) && !printersLoading && customValid && marginsValid && !pendingLayout && !tooMany && !(needsSizes && sizeState?.failed)
+  const paperLabel = pageSize === 'custom' ? `${customWidth} × ${customHeight} mm` : pageSize
+  const selectScale = (value: number) => { setScaleMode('fit'); setScale(value); setSheetIndex(0) }
   const sideCount = sides.length
   const sheetCount = duplex === 'simplex' ? sideCount : Math.ceil(sideCount / 2)
   const paperUse = copies > 1
@@ -788,11 +904,11 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
     : t('print.layout', { pages: pages.length, sheets: sheetCount })
   const previousPreview = ui(duplex === 'simplex' ? 'ui.previousSheet' : 'ui.previousPrintSide')
   const nextPreview = ui(duplex === 'simplex' ? 'ui.nextSheet' : 'ui.nextPrintSide')
-  const blankBack = sides[sheetIndex]?.length === 0
-  const previewPages = sides[blankBack ? sheetIndex - 1 : sheetIndex] ?? []
-  const preview = useImposedPrintPreview(data, previewPages, options, sourceDocument, rangeSource)
+  const blankBack = sides[sheetIndex]?.pages.length === 0
+  const previewSide = sides[blankBack ? sides[sheetIndex - 1]?.pages.length ? sheetIndex - 1 : sheetIndex + 1 : sheetIndex] ?? { pages: [] }
+  const preview = useImposedPrintPreview(data, previewSide, previewOptions, sourceDocument, rangeSource)
   const resolvedOrientation = preview.orientation || (orientation === 'landscape' ? 'landscape' : 'portrait')
-  const [paperWidth, paperHeight] = printPaperSize(options, resolvedOrientation)
+  const [paperWidth, paperHeight] = printPaperSize(previewOptions, resolvedOrientation)
   useEffect(() => { setSheetIndex((current) => Math.min(current, Math.max(0, sideCount - 1))) }, [sideCount])
   useEffect(() => { if (selectedPrinter?.supportsDuplex === false && duplex !== 'simplex') setDuplex('simplex') }, [duplex, selectedPrinter])
   useEffect(() => {
@@ -818,8 +934,13 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
     replace(allPages.filter((page) => page % 2 === (odd ? 0 : 1)))
   }
   const setPreset = (nextRows: number, nextColumns: number) => { setRows(nextRows); setColumns(nextColumns); setSheetIndex(0) }
-  const isAll = selected.size === pageCount
-  return <div className="modal-backdrop print-modal-backdrop"><div ref={floating.ref} style={{ ...floating.style, position: 'fixed', maxHeight: 'var(--floating-max-height, calc(100vh - 116px))' }} className="modal print-options-dialog" role="dialog" aria-modal="true" aria-labelledby="print-dialog-title"><div className="print-dialog-heading" {...floating.dragHandlers}><div className="print-heading-copy"><span className="print-heading-icon" aria-hidden="true">⎙</span><div><h2 id="print-dialog-title">{ui("ui.printSettingsPreview")}</h2><p>{t('print.overview', { pages: pages.length, sheets: sheetCount })}</p></div></div><button type="button" aria-label={ui("ui.closePrintSettings")} title={ui("ui.close")} onClick={onCancel}>×</button></div>
+  const oddPages = allPages.filter(page => page % 2 === 0)
+  const evenPages = allPages.filter(page => page % 2 === 1)
+  const pageShortcuts = [
+    { label: ui('ui.all'), pages: allPages }, { label: ui('ui.currentPage'), pages: [currentPage] },
+    { label: ui('ui.oddPages'), pages: oddPages }, { label: ui('ui.evenPages'), pages: evenPages }
+  ]
+  return <div className="modal-backdrop print-modal-backdrop"><div ref={floating.ref} style={{ ...floating.style, position: 'fixed', maxHeight: 'var(--floating-max-height, calc(100vh - 116px))' }} className="modal print-options-dialog" role="dialog" aria-modal="true" aria-labelledby="print-dialog-title"><div className="print-dialog-heading" {...floating.dragHandlers}><div className="print-heading-copy"><span className="print-heading-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M7 8V3h10v5M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 14h10v7H7z" /></svg></span><div><h2 id="print-dialog-title">{ui("ui.printSettingsPreview")}</h2><p>{t('print.overview', { pages: pages.length, sheets: sheetCount })}</p></div></div><button type="button" aria-label={ui("ui.closePrintSettings")} title={ui("ui.close")} onClick={onCancel}>×</button></div>
     <div className="print-dialog-body"><aside className="print-controls">
       <section className="print-control-section print-printer-section"><header><b>{ui("ui.printer")}</b><button type="button" className="print-printer-refresh" disabled={printersLoading} aria-label={ui("ui.refreshPrinters")} title={ui("ui.refreshPrinters")} onClick={onRefreshPrinters}><span aria-hidden="true">↻</span></button></header>
         <div className={`print-printer-picker${printerError || (!printersLoading && !printers.length) ? ' unavailable' : ''}`}><span className="print-printer-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 8V3h10v5M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 14h10v7H7z" /></svg></span><div>{printersLoading ? <span className="print-printer-state">{ui("ui.findingPrinters")}</span> : printers.length ? <><select className="print-printer-select" aria-label={ui("ui.printer")} value={printerName} onChange={(event) => changePrinter(event.target.value)}>{printers.map((printer) => <option key={printer.name} value={printer.name} data-duplex={String(printer.supportsDuplex)}>{printer.displayName}{printer.isDefault ? ` · ${ui("ui.default")}` : ''}</option>)}</select>{selectedPrinter?.description && <small>{selectedPrinter.description}</small>}</> : <span className="print-printer-state">{ui("ui.noAvailablePrintersFound")}</span>}</div></div>
@@ -829,11 +950,20 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
       </section>
       <section className="print-control-section print-pages-section"><header><b>{ui("ui.selectPagesToPrint")}</b><span>{t('page.selected', { count: pages.length })}</span></header>
         <label className={`print-range-field${invalid.length ? ' invalid' : ''}`}><span>{ui("ui.pageRange")}</span><input value={manual} placeholder={ui("ui.forExample135810")} onChange={(event) => changeManual(event.target.value)} onBlur={() => { if (!invalid.length) setManual(compactPageSelection(ascendingPages)) }} /><small>{invalid.length ? t('page.rangeInvalid', { value: invalid.join('、') }) : ui("ui.commasSpacesAndHyphensAreSupportedPagesNeedNotBe")}</small></label>
-        <div className="print-page-shortcuts"><button type="button" className={isAll ? 'active' : ''} onClick={() => replace(allPages)}>{ui("ui.all")}</button><button type="button" className={pages.length === 1 && selected.has(currentPage) ? 'active' : ''} onClick={() => replace([currentPage])}>{ui("ui.currentPage")}</button><button type="button" onClick={() => replace(allPages.filter((page) => page % 2 === 0))}>{ui("ui.oddPages")}</button><button type="button" onClick={() => replace(allPages.filter((page) => page % 2 === 1))}>{ui("ui.evenPages")}</button></div>
+        <div className="print-orientation print-page-shortcuts" role="group" aria-label={ui('ui.selectPagesToPrint')}>
+          {pageShortcuts.map(shortcut => {
+            const active = shortcut.pages.length > 0 && shortcut.pages.length === pages.length && shortcut.pages.every(page => selected.has(page))
+            return <button key={shortcut.label} type="button" aria-pressed={active} className={active ? 'active' : ''} onClick={() => replace(shortcut.pages)}><span className="button-label">{shortcut.label}</span></button>
+          })}
+        </div>
         <div className="print-page-strip" aria-label={ui("ui.selectPagesToPrint")}>{allPages.map((page) => <button type="button" key={page} className={selected.has(page) ? 'selected' : ''} aria-pressed={selected.has(page)} title={t('page.preview', { page: page + 1 })} onClick={() => replace(selected.has(page) ? pages.filter((value) => value !== page) : [...pages, page])}>{page + 1}</button>)}</div>
       </section>
-      <section className="print-control-section"><header><b>{ui("ui.paperSettings")}</b><span>{pageSize} · {orientation === 'auto' ? ui("ui.autoFit") : orientation === 'landscape' ? ui("ui.landscape") : ui("ui.portrait")}</span></header>
-        <label className="print-field"><span>{ui("ui.paperSize")}</span><select value={pageSize} onChange={(event) => { setPageSize(event.target.value as PrintPdfOptions['pageSize']); setSheetIndex(0) }}><option>A4</option><option>A3</option><option>A5</option><option>Letter</option><option>Legal</option><option>Tabloid</option></select></label>
+      <section className="print-control-section"><header><b>{ui("ui.paperSettings")}</b><span>{paperLabel} · {orientation === 'auto' ? ui("ui.autoFit") : orientation === 'landscape' ? ui("ui.landscape") : ui("ui.portrait")}</span></header>
+        <label className="print-field"><span>{ui("ui.paperSize")}</span><select aria-label={ui("ui.paperSize")} value={pageSize} onChange={(event) => { setPageSize(event.target.value as PrintPdfOptions['pageSize']); setSheetIndex(0) }}><option>A4</option><option>A3</option><option>A5</option><option>Letter</option><option>Legal</option><option>Tabloid</option><option value="custom">{t('print.customPaper')}</option></select></label>
+        {pageSize === 'custom' && <div className="print-options-grid print-paper-dimensions">
+          <label>{t('print.widthMm')}<input type="number" min="25" max="1200" step="any" value={customWidth} onChange={event => { setCustomWidth(event.target.value); setSheetIndex(0) }} /></label>
+          <label>{t('print.heightMm')}<input type="number" min="25" max="1200" step="any" value={customHeight} onChange={event => { setCustomHeight(event.target.value); setSheetIndex(0) }} /></label>
+        </div>}
         <div className="print-field print-orientation-field"><span>{ui("ui.orientation")}</span><div className="print-orientation" role="group" aria-label={ui("ui.orientation")}><button type="button" className={orientation === 'auto' ? 'active' : ''} onClick={() => { setOrientation('auto'); setSheetIndex(0) }}><i className="paper-shape auto" aria-hidden="true" /><span className="button-label">{ui("ui.auto")}</span></button><button type="button" className={orientation === 'portrait' ? 'active' : ''} onClick={() => { setOrientation('portrait'); setSheetIndex(0) }}><i className="paper-shape portrait" aria-hidden="true" /><span className="button-label">{ui("ui.portrait")}</span></button><button type="button" className={orientation === 'landscape' ? 'active' : ''} onClick={() => { setOrientation('landscape'); setSheetIndex(0) }}><i className="paper-shape landscape" aria-hidden="true" /><span className="button-label">{ui("ui.landscape")}</span></button></div>{orientation === 'auto' && <small className="print-orientation-hint">{ui("ui.eachSheetChoosesItsOrientationFromThePagesItContains")}</small>}</div>
         <label className={`print-field print-duplex-field${selectedPrinter?.supportsDuplex === false ? ' unsupported' : ''}`}><span>{ui("ui.printMode")}</span><select className="print-duplex-select" value={duplex} onChange={(event) => { setDuplex(event.target.value as PrintPdfOptions['duplex']); setSheetIndex(0) }}><option value="simplex">{ui("ui.singleSided2")}</option><option value="longEdge" disabled={selectedPrinter?.supportsDuplex === false}>{ui("ui.doubleSidedLongEdge")}</option><option value="shortEdge" disabled={selectedPrinter?.supportsDuplex === false}>{ui("ui.doubleSidedShortEdge")}</option></select><small>{selectedPrinter?.supportsDuplex === false ? ui("ui.thisPrinterDoesNotReportDuplexCapability") : selectedPrinter?.supportsDuplex === null ? ui("ui.duplexCapabilityIsUnknownTheSelectedModeWillStillBe") : ui("ui.longEdgeIsForBookBindingShortEdgeIsFor")}</small></label>
         <div className="print-paper-options">
@@ -846,13 +976,38 @@ export function PrintDialog({ data, sourceDocument, rangeSource, pageCount, curr
       <section className="print-control-section layout-section"><header><b>{ui("ui.pageLayout")}</b><span>{multiPage ? t('print.perSheet', { count: rows * columns }) : t('print.onePerSheet')}</span></header>
         <button type="button" role="switch" aria-checked={multiPage} className="print-multipage-toggle" onClick={() => { setMultiPage((value) => !value); setSheetIndex(0) }}><span><b>{ui("ui.printMultiplePagesPerSheet")}</b><small>{ui("ui.pdfuckWillGenerateTheLayoutShownInThePreview")}</small></span><i aria-hidden="true" /></button>
         {multiPage && <><div className="print-layout-presets" aria-label={ui("ui.pagesPerSheet")}><button type="button" className={rows === 1 && columns === 2 ? 'active' : ''} onClick={() => setPreset(1, 2)}>{t('page.count', { count: 2 })}</button><button type="button" className={rows === 2 && columns === 2 ? 'active' : ''} onClick={() => setPreset(2, 2)}>{t('page.count', { count: 4 })}</button><button type="button" className={rows === 2 && columns === 3 ? 'active' : ''} onClick={() => setPreset(2, 3)}>{t('page.count', { count: 6 })}</button><button type="button" className={rows === 3 && columns === 3 ? 'active' : ''} onClick={() => setPreset(3, 3)}>{t('page.count', { count: 9 })}</button></div><div className="print-options-grid advanced"><label>{ui("ui.rows")}<input type="number" min="1" max="6" value={rows} onChange={(event) => { setRows(Math.max(1, Math.min(6, Number(event.target.value) || 1))); setSheetIndex(0) }} /></label><label>{ui("ui.columns")}<input type="number" min="1" max="6" value={columns} onChange={(event) => { setColumns(Math.max(1, Math.min(6, Number(event.target.value) || 1))); setSheetIndex(0) }} /></label></div><label className="print-frame-toggle"><input type="checkbox" checked={frame} onChange={(event) => setFrame(event.target.checked)} /><span><b>{ui("ui.showPageBorders")}</b><small>{ui("ui.keepLightGraySeparatorsWhenPrinting")}</small></span></label></>}
-        <div className="print-scale-control"><header><span>{ui("ui.printScale")}</span><label><RatioInput className="print-scale-number" aria-label={ui("ui.printScale")} min={25} max={200} value={scale} onCommit={setScale} /><small>%</small></label></header><input className="print-scale-slider" aria-label={ui("ui.printScaleSlider")} type="range" min="25" max="200" step="5" value={scale} onChange={(event) => setScale(Number(event.target.value))} /><div><button type="button" className={scale === 75 ? 'active' : ''} onClick={() => setScale(75)}>{printScaleLabel(75)}</button><button type="button" className={scale === 100 ? 'active' : ''} onClick={() => setScale(100)}>{printScaleLabel(100)}</button><button type="button" className={scale === 125 ? 'active' : ''} onClick={() => setScale(125)}>{printScaleLabel(125)}</button></div><small>{ui("ui.message100FitsThePaperEnlargingMayCropPageEdges")}</small></div>
+        <div className="print-scale-control"><header><span>{ui("ui.printScale")}</span><label><RatioInput className="print-scale-number" aria-label={ui("ui.printScale")} min={25} max={200} value={scale} onCommit={selectScale} /><small>%</small></label></header><input className="print-scale-slider" aria-label={ui("ui.printScaleSlider")} type="range" min="25" max="200" step="5" value={scale} onChange={(event) => selectScale(Number(event.target.value))} /><div><button type="button" className={scaleMode === 'fit' && scale === 75 ? 'active' : ''} onClick={() => selectScale(75)}>{printScaleLabel(75)}</button><button type="button" className={scaleMode === 'fit' && scale === 100 ? 'active' : ''} onClick={() => selectScale(100)}>{printScaleLabel(100)}</button><button type="button" className={scaleMode === 'fit' && scale === 125 ? 'active' : ''} onClick={() => selectScale(125)}>{printScaleLabel(125)}</button></div><div className="print-scale-modes">
+          {(['width', 'height', 'fill'] as const).map(mode => <button key={mode} type="button" className={scaleMode === mode ? 'active' : ''} aria-pressed={scaleMode === mode} onClick={() => { setScaleMode(mode); setSheetIndex(0) }}>{t(`print.scale.${mode}`)}</button>)}
+        </div>
+        <section className="print-anchor-control"><span id="print-anchor-label">{t('print.anchor')}</span>
+          <button type="button" ref={anchorTrigger} className="print-anchor-trigger" popoverTarget="print-anchor-popover"
+            aria-labelledby="print-anchor-label print-anchor-current"><span id="print-anchor-current">{t(`print.anchor.${anchorLabels[anchor]}`)}</span><PickerChevron /></button>
+          <div id="print-anchor-popover" popover="auto" className="print-anchor-grid" dir="ltr" role="group" aria-labelledby="print-anchor-label">
+            {anchorLabels.map((label, index) => <button key={label} type="button" aria-pressed={anchor === index} aria-label={t(`print.anchor.${label}`)} onClick={event => {
+              setAnchor(index)
+              event.currentTarget.parentElement?.hidePopover()
+              anchorTrigger.current?.focus()
+            }}><i aria-hidden="true" /></button>)}
+          </div>
+        </section></div>
+        <label className="print-field"><span>{t('print.margins')}</span><select aria-label={t('print.margins')} value={marginPreset} onChange={event => { setMarginPreset(event.target.value); setSheetIndex(0) }}>
+          {(['default', 'none', 'narrow', 'wide', 'custom'] as const).map(preset => <option key={preset} value={preset}>{t(`print.margin.${preset}`)}</option>)}
+        </select></label>
+        {marginPreset === 'custom' && <div className="print-options-grid advanced print-custom-margins">
+          {marginEdges.map(edge => <label key={edge}>{t(`print.anchor.${edge}`)} (mm)<input type="number" min="0" step="any" value={marginValues[edge]} onChange={event => {
+            setMarginValues(current => ({ ...current, [edge]: event.target.value })); setSheetIndex(0)
+          }} /></label>)}
+        </div>}
+        {(overflow || smartSplit) && <label className="print-overflow">
+          <input type="checkbox" checked={smartSplit} onChange={event => { setSmartSplit(event.target.checked); setSheetIndex(0) }} />
+          {t('print.smartSplit')}
+        </label>}
       </section>
-    </aside><section className="print-preview"><header><div><b>{ui("ui.paperPreview")}</b><small>{orientation === 'auto' ? ui("ui.orientationIsAdaptedToTheCurrentSheetContents") : ui("ui.outputMatchesThePaperProportionsBelow")}</small></div><nav><button type="button" disabled={sheetIndex <= 0} aria-label={previousPreview} title={previousPreview} onClick={() => setSheetIndex((value) => Math.max(0, value - 1))}>‹</button><span>{sideCount ? sheetIndex + 1 : 0} / {sideCount}</span><button type="button" disabled={sheetIndex >= sideCount - 1} aria-label={nextPreview} title={nextPreview} onClick={() => setSheetIndex((value) => Math.min(sideCount - 1, value + 1))}>›</button></nav></header>
+    </aside><section className="print-preview"><header><div><b>{ui("ui.paperPreview")}</b><small>{orientation === 'auto' ? ui("ui.orientationIsAdaptedToTheCurrentSheetContents") : ui("ui.outputMatchesThePaperProportionsBelow")}</small></div><nav><button type="button" disabled={sheetIndex <= 0} aria-label={previousPreview} title={previousPreview} onClick={() => setSheetIndex((value) => Math.max(0, value - 1))}>‹</button><span dir="ltr">{sideCount ? sheetIndex + 1 : 0} / {sideCount}</span><button type="button" disabled={sheetIndex >= sideCount - 1} aria-label={nextPreview} title={nextPreview} onClick={() => setSheetIndex((value) => Math.min(sideCount - 1, value + 1))}>›</button></nav></header>
       <div className="print-paper-stage"><div className={`print-paper${resolvedOrientation === 'landscape' ? ' landscape' : ''}`} style={{ aspectRatio: `${paperWidth} / ${paperHeight}` }}>{blankBack ? <span className="print-preview-loading">{ui("ui.printBlankBack")}</span> : preview.image ? <img className={`print-job-preview${grayscale ? ' grayscale' : ''}`} src={preview.image} alt={ui("ui.finalPrintJobPreview")} data-pixel-width={preview.pixelWidth} data-pixel-height={preview.pixelHeight} /> : <span className={`print-preview-loading${preview.failed ? ' failed' : ''}`}>{preview.failed ? ui("ui.previewUnavailable") : ui("ui.generatingHighResolutionPreview")}</span>}</div></div>
-      <footer><span>{multiPage ? `${rows} × ${columns} ${ui("ui.layout")}` : t('print.onePerSheet')} · {scale}%</span><b>{t('print.summary', { size: pageSize, orientation: resolvedOrientation === 'landscape' ? ui("ui.landscape") : ui("ui.portrait"), duplex: duplex === 'simplex' ? ui("ui.singleSided") : ui("ui.doubleSided") })}</b></footer>
+      <footer><span>{multiPage ? `${rows} × ${columns} ${ui("ui.layout")}` : t('print.onePerSheet')} · {scaleMode === 'fit' ? printScaleLabel(scale) : t(`print.scale.${scaleMode}`)}</span><b>{t('print.summary', { size: paperLabel, orientation: resolvedOrientation === 'landscape' ? ui("ui.landscape") : ui("ui.portrait"), duplex: duplex === 'simplex' ? ui("ui.singleSided") : ui("ui.doubleSided") })}</b></footer>
     </section></div>
-    <div className="modal-actions print-dialog-actions"><span className={!valid ? 'invalid' : ''}>{invalid.length ? ui("ui.correctThePageRangeToContinue") : !pages.length ? ui("ui.noPagesSelected") : printersLoading ? ui("ui.findingPrinters") : !selectedPrinter ? ui("ui.selectAnAvailablePrinter") : paperUse}</span><button onClick={onCancel}>{ui("ui.cancel")}</button><button className="primary" disabled={!valid} onClick={() => onSubmit(pages, options, printerName)}>{ui("ui.sendToPrinter")}</button></div>
+    <div className="modal-actions print-dialog-actions"><span className={!valid ? 'invalid' : ''}>{!customValid ? t('print.paperInvalid') : !marginsValid ? t('print.marginInvalid') : tooMany ? t('print.tileLimit') : pendingLayout ? t('print.measuring') : needsSizes && sizeState?.failed ? ui('ui.previewUnavailable') : invalid.length ? ui("ui.correctThePageRangeToContinue") : !pages.length ? ui("ui.noPagesSelected") : printersLoading ? ui("ui.findingPrinters") : !selectedPrinter ? ui("ui.selectAnAvailablePrinter") : paperUse}</span><button onClick={onCancel}>{ui("ui.cancel")}</button><button className="primary" disabled={!valid} onClick={() => onSubmit(pages, options, printerName, sides)}>{ui("ui.sendToPrinter")}</button></div>
   </div></div>
 }
 

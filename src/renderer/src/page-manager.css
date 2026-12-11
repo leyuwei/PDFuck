@@ -699,3 +699,11 @@
   .page-manager-card { transition: none; }
   .page-manager-thumbnail-loading i { animation-duration: 1.8s; }
 }
+
+.page-manager-card > .page-manager-split-marker {
+  position: absolute; z-index: 2; inset-block: 7px; inset-inline-start: -7px;
+  width: 8px; min-width: 0; padding: 0; border: 0; background: transparent;
+  display: grid; place-items: stretch center;
+}
+.page-manager-split-marker::before { content: ""; width: 3px; border-radius: 3px; background: #df344a; }
+.theme-dark .page-manager-split-marker::before { background: #ff687c; }

@@ -1,12 +1,12 @@
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
-import type { PrintPdfOptions } from '../shared/contracts'
+import type { PrintPdfOptions, PrintPaperPreset } from '../shared/contracts'
 
 import { hasPrintFailureReason, PrintQueueError } from './print-queue-status'
 
 const ippFormat = 'image/urf'
-const media: Record<PrintPdfOptions['pageSize'], string> = {
+const media: Record<PrintPaperPreset, string> = {
   A3: 'iso_a3_297x420mm', A4: 'iso_a4_210x297mm', A5: 'iso_a5_148x210mm',
   Letter: 'na_letter_8.5x11in', Legal: 'na_legal_8.5x14in', Tabloid: 'na_tabloid_11x17in'
 }
@@ -116,6 +116,7 @@ export async function getIppRasterPrinter(url: string, uuid: string, options: Pr
     throw new Error('The printer does not accept the requested duplex binding')
   }
   if (caps.get('printer-is-accepting-jobs')?.[0] === false) throw new Error('The selected printer is not accepting jobs')
+  if (options.pageSize === 'custom') throw new Error('Custom media requires a system printer driver')
   if (caps.has('media-supported') && !caps.get('media-supported')!.includes(media[options.pageSize])) {
     throw new Error('The selected printer does not accept this paper size')
   }
@@ -126,6 +127,7 @@ export async function getIppRasterPrinter(url: string, uuid: string, options: Pr
 }
 
 function ticket(name: string, options: PrintPdfOptions): { args: Attribute[]; job: Attribute[] } {
+  if (options.pageSize === 'custom') throw new Error('Custom media requires a system printer driver')
   return {
     args: [[0x42, 'job-name', name], [0x49, 'document-format', ippFormat], [0x22, 'ipp-attribute-fidelity', true]],
     job: [[0x44, 'sides', sides[options.duplex]], [0x44, 'media', media[options.pageSize]], [0x21, 'copies', 1]]

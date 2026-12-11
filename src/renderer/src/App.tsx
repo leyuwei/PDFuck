@@ -51,7 +51,7 @@ import { cleanDocumentName } from '../../shared/window-session'
 import { isInterfaceLanguage, translateMessage, type InterfaceLanguage } from '../../shared/i18n-catalogue'
 import { normalizeCopiedText } from './lib/clipboard-text'
 import type { UpdateCheckResult } from '../../shared/contracts'
-import { createImposedPrintSides, imposePrintChunks, planPrintPreparation } from './lib/print-layout'
+import { createImposedPrintSides, imposePrintChunks, type PrintSide } from './lib/print-layout'
 import { submitPreparedPrint } from './lib/print-job'
 import { fontCssFamily } from './lib/text-fonts'
 import { styledTextRaster } from './lib/styled-text'
@@ -249,6 +249,7 @@ function FitIcon({ mode }: { mode: 'width' | 'page' }) {
 }
 
 function DocumentTitle({ text, encrypted, onCopy }: { text: string; encrypted: boolean; onCopy?: () => void }) {
+  const titleRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLSpanElement>(null)
   const trackRef = useRef<HTMLSpanElement>(null)
   const [distance, setDistance] = useState(0)
@@ -263,8 +264,29 @@ function DocumentTitle({ text, encrypted, onCopy }: { text: string; encrypted: b
     observer.observe(viewport); observer.observe(track)
     return () => observer.disconnect()
   }, [text])
+  const canCopy = Boolean(onCopy)
+  useEffect(() => {
+    const title = titleRef.current
+    const containsCursor = window.desktop?.titlebarContainsCursor
+    if (!canCopy || !title || !containsCursor) return
+    let disposed = false, timer: number
+    // Native draggable regions do not dispatch browser hover events.
+    const sample = async () => {
+      const hovered = document.visibilityState === 'visible' && document.hasFocus() &&
+        await containsCursor(title.getBoundingClientRect().toJSON()).catch(() => false)
+      if (disposed) return
+      title.toggleAttribute('data-copy-hover', hovered)
+      timer = window.setTimeout(sample, 120)
+    }
+    void sample()
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+      title.removeAttribute('data-copy-hover')
+    }
+  }, [canCopy])
   const overflowing = distance > 1
-  return <div className={`document-title${encrypted ? ' encrypted' : ''}${overflowing ? ' scrolling' : ''}`} title={`${text}${encrypted ? ui("ui.encryptedReadOnly") : ''}`} data-overflowing={overflowing || undefined} style={{ '--document-title-distance': `${distance}px`, '--document-title-duration': `${Math.max(5, distance / 38 + 3)}s` } as CSSProperties}>
+  return <div ref={titleRef} className={`document-title${encrypted ? ' encrypted' : ''}${overflowing ? ' scrolling' : ''}`} title={`${text}${encrypted ? ui("ui.encryptedReadOnly") : ''}`} data-overflowing={overflowing || undefined} style={{ '--document-title-distance': `${distance}px`, '--document-title-duration': `${Math.max(5, distance / 38 + 3)}s` } as CSSProperties}>
     {encrypted && <span className="document-encrypted-badge">{ui("ui.encrypted")}</span>}
     <span ref={viewportRef} className="document-title-viewport" dir="auto"><span ref={trackRef} key={text} className="document-title-track">{text}</span></span>
     {onCopy && <button type="button" className="document-title-copy" aria-label={ui('ui.copyDocumentName')} title={ui('ui.copyDocumentName')} onClick={onCopy}>
@@ -1984,7 +2006,7 @@ export default function App() {
 
   useEffect(() => { if (dialog?.type === 'print') void refreshPrinters() }, [dialog?.type, refreshPrinters])
 
-  const printPdf = useCallback(async (pages: number[], options: PrintPdfOptions, printerName: string) => {
+  const printPdf = useCallback(async (pages: number[], options: PrintPdfOptions, printerName: string, sides: PrintSide[]) => {
     const session = liveSessionRef.current
     const model = session.model
     if ((!model && !session.rangeSource) || printingRef.current) return
@@ -1993,7 +2015,7 @@ export default function App() {
       if (model) await alignLegacyInsertions(model)
       const desktop = window.desktop
       const settings = { name: session.documentName, printerName, options }
-      const chunks = planPrintPreparation(pages, options)
+      const chunks = Array.from({ length: Math.ceil(sides.length / 4) }, (_, index) => sides.slice(index * 4, index * 4 + 4))
       const send = (pdfs: AsyncIterable<Uint8Array>) => submitPreparedPrint(desktop, settings, chunks.length, pdfs, async (data) => {
         if (desktop.platform !== 'darwin') return data
         return rasterizeMacPrintJob(data, options.quality, options.grayscale)
@@ -2005,15 +2027,15 @@ export default function App() {
         const document = viewerDocument
         async function* prepareRange() {
           for (const chunk of chunks) {
-            const selectedPages = chunk.flat()
+            const selectedPages = [...new Set(chunk.flatMap(side => side.pages))]
             let data: Uint8Array
             try { data = await desktop.readLargePdfPages(source.id, selectedPages) }
             catch (error) {
               if (!(error instanceof Error) || !error.message.endsWith('pdf.largeSliceLimit')) throw error
               data = await rasterPrintPages(document, selectedPages, source, options.printAnnotations === true)
             }
-            let pageIndex = 0
-            const localSides = chunk.map(side => side.map(() => pageIndex++))
+            const localIndices = new Map(selectedPages.map((page, index) => [page, index]))
+            const localSides = chunk.map(side => ({ ...side, pages: side.pages.map(page => localIndices.get(page)!) }))
             yield (await createImposedPrintSides(data, localSides, options)).data
           }
         }
@@ -2080,11 +2102,52 @@ export default function App() {
       if (activeDocumentIdRef.current === session.id) setDialog({ type })
     })
   }
-  const arrangeLargePages = (pages: number[], rotations: Record<number, number>, blanks: BlankPages) => {
-    void runRangeTransition(async session => {
-      if (activeDocumentIdRef.current === session.id) setStatus('pdf.largeProcessing')
-      await materializeRange(session, session.module, { pages, rotations, blanks })
-    })
+  const applyStoryboard = async (pages: number[], rotations: Record<number, number>, blanks: BlankPages, splitAt: number[]) => {
+    const { id, model, rangeSource, pageCount, documentName } = liveSessionRef.current
+    const changed = pages.length !== pageCount || pages.some((page, index) => page !== index || rotations[page])
+    const change = { pages, rotations, blanks }
+    const finish = (outputs: string[]) => {
+      if (activeDocumentIdRef.current !== id) return
+      setDialog(null)
+      setStatus(t('page.splitSaved', { count: outputs.length, path: outputs[0] }))
+    }
+    if (!splitAt.length) {
+      setDialog(null)
+      if (rangeSource) await runRangeTransition(session => materializeRange(session, session.module, change))
+      else await mutate(current => current.arrangePages(pages, rotations, blanks), '页面已调整；可保存 PDF 以保留修改')
+      return
+    }
+    if (rangeSource) {
+      await runRangeTransition(async session => {
+        await stageRangePage(session)
+        const outputs = await window.desktop.writeLargePdf({ ...change, sourceId: session.rangeSource!.id, sourceName: documentName, splitAt })
+        if (!outputs) return
+        if (changed) await materializeRange(session, session.module, change)
+        finish(outputs)
+      })
+      return
+    }
+    if (!model) return
+    try {
+      await runDocumentOperation(id, async () => {
+        if (sessionsRef.current.get(id)?.model !== model) return
+        const arranged = await PdfDocumentModel.load(model.bytes)
+        await arranged.arrangePages(pages, rotations, blanks)
+        const boundaries = [0, ...splitAt, pages.length]
+        const parts = []
+        for (let index = 0; index < boundaries.length - 1; index++) {
+          const group = Array.from({ length: boundaries[index + 1] - boundaries[index] }, (_, offset) => boundaries[index] + offset)
+          parts.push({ pageNumber: index + 1, data: await arranged.pageSubset(group, true) })
+        }
+        const outputs = await window.desktop.exportPages({ format: 'pdf', split: true, sourceName: model.fileName, pages: parts })
+        if (!outputs) return
+        if (changed) {
+          await model.arrangePages(pages, rotations, blanks)
+          syncModel('页面已调整；可保存 PDF 以保留修改', true, model, id)
+        }
+        finish(outputs)
+      })
+    } catch (error) { if (activeDocumentIdRef.current === id) showError(error) }
   }
   const selectModule = (value: ModuleKey) => {
     if (encrypted && value !== 'view') return
@@ -2355,7 +2418,7 @@ export default function App() {
     {dialog?.type === 'save_as_required' && <SaveAsRequiredDialog target={dialog.target} onCancel={() => setDialog(null)} onSaveAs={() => { setDialog(null); void savePdf(true) }} />}
     {dialog?.type === 'new_document' && <NewDocumentDialog busy={creatingDocument} onCancel={() => { setDialog(null); window.document.querySelector<HTMLButtonElement>('.new-document-button')?.focus() }} onCreate={type => void createTextDocument(type)} />}
     {dialog?.type === 'open_pdf' && <OpenPdfDialog recent={recentFiles} onCancel={() => setDialog(null)} onOpen={(path) => { setDialog(null); void openPath(path) }} onBrowse={() => { setDialog(null); void chooseOpen() }} onClear={() => void clearRecentFiles(true)} />}
-    {dialog?.type === 'manage_pages' && (data || viewerDocument) && <PageManagerDialog rangeSource={rangeSource} sourceDocument={rangeSource || previewData === data ? viewerDocument : undefined} data={previewData || data} pageCount={pageCount} currentPage={currentPage} onCancel={() => setDialog(null)} onSubmit={(order, rotations, blanks) => { setDialog(null); if (rangeSource) void arrangeLargePages(order, rotations, blanks); else void mutate((model) => model.arrangePages(order, rotations, blanks), '页面已调整；可保存 PDF 以保留修改') }} />}
+    {dialog?.type === 'manage_pages' && (data || viewerDocument) && <PageManagerDialog rangeSource={rangeSource} sourceDocument={rangeSource || previewData === data ? viewerDocument : undefined} data={previewData || data} pageCount={pageCount} currentPage={currentPage} onCancel={() => setDialog(null)} onSubmit={applyStoryboard} />}
     {dialog?.type === 'merge_destination' && <UnsavedCloseDialog title={ui('ui.mergePdfFromFiles')} message={ui('ui.mergeDestinationQuestion')} saveLabel={ui('ui.insertIntoCurrentDocument')} discardLabel={ui('ui.createNewMergedDocument')} onDecision={(decision) => { setDialog(null); if (decision !== 'cancel') void chooseMergeFiles(decision === 'discard') }} />}
     {dialog?.type === 'merge_files' && <MergeFilesDialog files={dialog.files} pageCount={dialog.pageCount} creating={dialog.creating} onCancel={() => setDialog(null)} onSubmit={(result) => { setDialog(null); void confirmMergeFiles(result.files, result.insertion, dialog.creating) }} />}
     {dialog?.type === 'convert_drop' && <ConfirmDialog title={ui('ui.convertDroppedFileTitle')} message={t('ui.convertDroppedFileMessage', { name: dialog.name })} confirmLabel={ui('ui.convertDroppedFileConfirm')} destructive={false} onCancel={() => setDialog(null)} onConfirm={() => { const path = dialog.path; setDialog(null); void convertDroppedFile(path) }} />}
@@ -2364,7 +2427,7 @@ export default function App() {
     {dialog?.type === 'crop_confirm' && <ConfirmDialog message={ui("ui.cropTheCurrentPageToTheSelectedArea")} onCancel={() => setDialog(null)} onConfirm={() => { const crop = dialog; setDialog(null); void mutate((value) => value.cropPage(crop.pageIndex, crop.rect), '页面已裁切；如需继续裁切，请再次点击“框选裁切页面”'); setTool('none') }} />}
     {dialog?.type === 'confirm' && <ConfirmDialog message={dialog.message} title={dialog.title} confirmLabel={dialog.confirmLabel} destructive={dialog.destructive} onCancel={() => { setDialog(null); confirmResolve.current?.(false); confirmResolve.current = undefined }} onConfirm={() => { setDialog(null); confirmResolve.current?.(true); confirmResolve.current = undefined }} />}
     {dialog?.type === 'unsaved_close' && <UnsavedCloseDialog message={dialog.message} title={dialog.title} discardLabel={dialog.discardLabel} saveLabel={dialog.saveLabel} onDecision={(decision) => { setDialog(null); closeDecisionResolve.current?.(decision); closeDecisionResolve.current = undefined }} />}
-    {dialog?.type === 'print' && (data || viewerDocument) && <PrintDialog data={previewData || data} sourceDocument={rangeSource ? viewerDocument : undefined} rangeSource={rangeSource} pageCount={pageCount} currentPage={currentPage} printers={printers} printersLoading={printersLoading} printerError={printerError} onRefreshPrinters={() => void refreshPrinters()} onOpenPrinterSettings={window.desktop.platform === 'win32' ? (printerName) => window.desktop.openPrinterSettings(printerName) : undefined} onCancel={() => setDialog(null)} onSubmit={(pages, options, printerName) => { setDialog(null); void printPdf(pages, options, printerName) }} />}
+    {dialog?.type === 'print' && (data || viewerDocument) && <PrintDialog data={previewData || data} sourceDocument={rangeSource ? viewerDocument : undefined} rangeSource={rangeSource} pageCount={pageCount} currentPage={currentPage} printers={printers} printersLoading={printersLoading} printerError={printerError} onRefreshPrinters={() => void refreshPrinters()} onOpenPrinterSettings={window.desktop.platform === 'win32' ? (printerName) => window.desktop.openPrinterSettings(printerName) : undefined} onCancel={() => setDialog(null)} onSubmit={(pages, options, printerName, sides) => { setDialog(null); void printPdf(pages, options, printerName, sides) }} />}
     {errorMessage && <ErrorDialog message={errorMessage} onClose={() => setErrorMessage(undefined)} />}
     {availableUpdate && <UpdateDialog update={availableUpdate} onLater={() => setAvailableUpdate(undefined)} onSkip={() => { const version = availableUpdate.latestVersion; setAvailableUpdate(undefined); void window.desktop.skipUpdateVersion(version) }} onDownload={() => { if(availableUpdate.canDownload){setAvailableUpdate(undefined);void window.desktop.downloadUpdate().catch(()=>setErrorMessage(ui('updates.unavailable')));return} const url = availableUpdate.releaseUrl; setAvailableUpdate(undefined); void window.desktop.openReleasePage(url) }} />}
     <Toast message={status.startsWith('操作失败') ? visibleStatus : ''} />
