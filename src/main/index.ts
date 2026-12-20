@@ -49,7 +49,7 @@ import { validExternalLink } from './external-links'
 import { PdfRangeFiles, removePdfScratch } from './pdf-range-files'
 import { LARGE_PDF_THRESHOLD } from '../shared/contracts'
 import type { DesktopApi, ExportPage, LargePdfOutput, RasterExportFormat } from '../shared/contracts'
-import { bundledQpdf, combinePrintChunks, largePageNumbers, largePdfPageCount, readLargePages, writeLargeEps, writeLargeOutput } from './large-pdf-operations'
+import { bundledQpdf, changePdfProtection, combinePrintChunks, largePageNumbers, largePdfPageCount, readLargePages, writeLargeEps, writeLargeOutput } from './large-pdf-operations'
 
 let grammarEngine:LocalGrammarEngine|undefined
 let cacheClearing = false
@@ -1276,16 +1276,20 @@ app.whenReady().then(async () => {
   ipcMain.handle('pdf:save', async (event, request: SavePdfRequest) => {
     const session = requireWindowSession(event.sender)
     const window = session.window
-    let target = request.saveAs ? undefined : request.currentPath
+    const copy = request.copyOnly || !!request.protection
+    const suggested = request.currentPath || 'document.pdf'
+    let target = request.saveAs || copy ? undefined : request.currentPath
     if (!target) {
-      const result = await dialog.showSaveDialog(window, { title: nativeText(session.interfaceLanguage, "ui.savePdf"), defaultPath: request.currentPath || 'document.pdf', filters: [{ name: nativeText(session.interfaceLanguage, "ui.pdfFiles"), extensions: ['pdf'] }] })
+      const result = await dialog.showSaveDialog(window, { title: nativeText(session.interfaceLanguage, "ui.savePdf"), defaultPath: copy ? suggested.replace(/\.pdf$/i, '-copy.pdf') : suggested, filters: [{ name: nativeText(session.interfaceLanguage, "ui.pdfFiles"), extensions: ['pdf'] }] })
       if (result.canceled || !result.filePath) return { status: 'canceled' as const }
       target = result.filePath
     }
     if (!isPdf(target)) target += '.pdf'
     const absolute = resolve(target)
+    if (copy && request.currentPath && absolute.toLowerCase() === resolve(request.currentPath).toLowerCase()) throw new Error('info.copyOnly')
+    const data = request.protection ? await changePdfProtection(qpdfCommand(), request.data, request.protection) : request.data
     try {
-      await atomicWrite(absolute, request.data)
+      await atomicWrite(absolute, data)
       return { status: 'saved' as const, path: absolute }
     } catch (error) {
       if (requiresSaveAs(error)) return { status: 'save-as-required' as const, target: absolute }

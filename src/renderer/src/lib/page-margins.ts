@@ -69,7 +69,7 @@ function markFirstPageFrontMatter(words: WordBox[], size: {width:number;height:n
   const laneRight = Math.max(...rows.slice(start+1).filter(row => row.font <= em*1.18 && row.ink > 25).map(row => row.edge))
   let previous = rows[start]
   for (const [index,row] of rows.slice(start).entries()) {
-    if (index > 0 && (row.top-previous.bottom > Math.max(em*1.35,previous.font*.7) || !centered(row) || row.split && row.font < em*1.45 ||
+    if (index > 0 && (row.top-previous.bottom > Math.max(em*1.35,previous.font*.7) || !centered(row) || row.split && row.font < em*1.45 && !(row.font > em && row.left > laneLeft+em && row.edge < laneRight-em) ||
         !title(row) && !(row.ink >= 4 && row.font <= em*1.25 && (row.left > laneLeft+em*.35 || row.edge < laneRight-em*.35)))) break
     for (const word of row.words) marks.set(word,-3)
     previous = row
@@ -78,7 +78,7 @@ function markFirstPageFrontMatter(words: WordBox[], size: {width:number;height:n
   // Contact notes at the foot of the first page can share the body baseline of another column.
   for (const leftHalf of [true,false]) {
     const footerRows = baselineRows(words.filter(word => !marks.has(word) && word.rect.height <= em*.89 &&
-      baseline(word) >= size.height*.74 && (leftHalf ? right(word) <= size.width*.51 : word.rect.x >= size.width*.49)))
+      baseline(word) >= size.height*.34 && (leftHalf ? right(word) <= size.width*.51 : word.rect.x >= size.width*.49)))
     const chunks: WordBox[][][] = []
     for (const row of footerRows) {
       const chunk = chunks.at(-1)
@@ -87,7 +87,8 @@ function markFirstPageFrontMatter(words: WordBox[], size: {width:number;height:n
     }
     for (const chunk of chunks) {
       const members = chunk.flat()
-      if (chunk.length < 2 || baseline(chunk.at(-1)![0]) < size.height*.9 || !members.some(word => word.text.includes('@'))) continue
+      if (chunk.length < 2 || baseline(chunk.at(-1)![0]) < size.height*.9 || !(members.some(word => word.text.includes('@')) ||
+        chunk.length >= 12 && baseline(chunk[0][0]) > size.height*.44 && members.every(w => w.rect.height < em*.91))) continue
       for (const word of members) marks.set(word,-4)
     }
   }
@@ -118,11 +119,24 @@ export function classifyPageMargins(words: WordBox[], size: {width:number;height
     const beyondRule = separators.some(rule => run.words.every(word => word.rect.height <= em*1.12 &&
       (run.region === -1 ? rule.y <= size.height*edgeFraction && baseline(word) < rule.y-em*.25
         : rule.y >= size.height*(1-edgeFraction) && word.rect.y > rule.y+em*.25)))
-    if (repeats || beyondRule) for (const word of run.words) marks.set(word,run.region)
+    const folio = run.key === '#' && run.y < .05 && run.words.every(w => w.rect.height < em*.9 &&
+      (right(w) < size.width*.18 || w.rect.x > size.width*.82))
+    if (folio || repeats || beyondRule) for (const word of run.words) marks.set(word,run.region)
   }
+  // Full-width fine print below the columns is a separate selection domain.
+  for (const row of baselineRows(words.filter(w => baseline(w) > size.height*.94))) {
+    if (row.every(w => w.rect.height <= em*.92) && row.some(w => w.rect.x < size.width*.5 && right(w) > size.width*.5 ||
+      w.textRunRect && w.textRunRect.x < size.width*.45 && w.textRunRect.x + w.textRunRect.width > size.width*.55)) {
+      for (const word of row) marks.set(word,-2)
+    }
+  }
+
   const anchors = runs.filter(run=>marks.has(run.words[0]))
   for (const run of runs) {
     if (marks.has(run.words[0]) || run.y > .045 && run.y < .955 || run.words.some(w=>w.rect.height > em)) continue
+    // A nearby small imprint does not own the final full-size line of a column.
+    if (run.region === -2 && run.words.some(w => w.rect.height >= em*.95) &&
+        anchors.some(a => a.region === -2 && a.y > run.y && a.words.every(w => w.rect.height < em*.92))) continue
     if (anchors.some(anchor=>anchor.region===run.region && Math.abs(anchor.y-run.y)*size.height <= em*1.45)) {
       for (const word of run.words) marks.set(word,run.region)
     }

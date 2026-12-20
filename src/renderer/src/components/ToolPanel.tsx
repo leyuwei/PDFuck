@@ -64,6 +64,7 @@ interface Props {
   abbreviationsEnabled?: boolean
   onGrammar(): void
   onMemo?(): void
+  onDocumentInfo?(): void
   memoOpen?: boolean
   onCacheSettings?(): void
   onRecognizeBookmarks?(): void
@@ -221,6 +222,7 @@ export function ToolPanel(props: Props) {
 <button type="button" className="wide tool-action-button interface-size-action" onClick={() => setSizeDialogOpen(true)}><span>{ui("ui.interfaceFontSize")}</span><output>{ui(INTERFACE_SIZE_LABELS[INTERFACE_SIZES.findIndex(size => size === interfaceSize)])}</output></button>
 <h3>{ui("ui.interfaceLanguage")}</h3><LanguagePicker />
       <h3>{ui("ui.readingTools")}</h3><div className="reading-tools">
+        <button type="button" className="wide tool-action-button document-info-action" disabled={!pdfAvailable} onClick={props.onDocumentInfo}><ReadingIcon kind="info"/><span>{ui("info.title")}</span></button>
         <button type="button" className="wide tool-action-button search-pdf-action" disabled={!hasDocument} onClick={props.onSearch}><ReadingIcon kind="search"/><span>{ui(props.searchSource ? "ui.searchDocument" : "ui.searchPdf")}</span><kbd>{shortcutLabel('search', platform)}</kbd></button>
         <button type="button" className="wide tool-action-button recognize-bookmark-action" disabled={documentDisabled} onClick={() => props.onRecognizeBookmarks?.()}><ReadingIcon kind="bookmark"/><span>{ui("ui.recognizeBookmarks")}</span></button>
         <button type="button" className={`wide tool-action-button tool-button${props.visualsEnabled ? ' active' : ''}`} disabled={!pdfAvailable} aria-pressed={!!props.visualsEnabled} onClick={props.onVisuals}><ReadingIcon kind="visual"/><span>{ui('reading.linkVisualReferences')}</span></button>

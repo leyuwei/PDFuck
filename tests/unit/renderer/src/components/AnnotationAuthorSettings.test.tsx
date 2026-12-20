@@ -56,7 +56,7 @@ describe('annotation author controls', () => {
     })
     expect(visibilitySwitch.getAttribute('aria-checked')).toBe('true')
     await act(async () => { ([...dialog.querySelectorAll('button')].find((button) => button.textContent === '保存设置') as HTMLButtonElement).click() })
-    expect(onAuthorSettings).toHaveBeenCalledWith('Yuwei Le', true)
+    expect(onAuthorSettings).toHaveBeenCalledWith('Yuwei Le', true, true)
     expect(document.querySelector('.annotation-author-window')).toBeNull()
     await act(async () => root.unmount())
   })

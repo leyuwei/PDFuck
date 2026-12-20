@@ -1,3 +1,4 @@
+import { documentInfo, recordSave, revision, updateDocumentInfo, type FontChanges } from './document-info'
 import { insertionMarkerRect, insertionMarkerShape } from './insertion-marker'
 import { pageTextBlocks } from './page-text-blocks'
 import { planAiAnnotationWrites, type ExistingAiAnnotation } from './ai-annotation-merge'
@@ -171,6 +172,12 @@ function kindFor(dict: PDFDict, document: PDFDocument): AnnotationKind | null {
   return null
 }
 
+function touchAnnotation(dict: PDFDict, now = PDFString.fromDate(new Date())) {
+  const created = PDFName.of('CreationDate'), modified = PDFName.of('M')
+  if (!dict.has(created)) dict.set(created, dict.get(modified) || now)
+  dict.set(modified, now)
+}
+
 interface AnnotationEntry { dict: PDFDict; ref?: PDFRef; index: number; page: PDFPage; pageIndex: number }
 function pdfAnnotationId(entry: AnnotationEntry): string | undefined {
   return entry.ref ? `${entry.ref.objectNumber}R${entry.ref.generationNumber || ''}` : undefined
@@ -200,6 +207,8 @@ export class PdfDocumentModel {
   private savedBytes: Uint8Array<ArrayBufferLike> = new Uint8Array()
   private undoStack: Uint8Array<ArrayBufferLike>[] = []
   private redoStack: Uint8Array<ArrayBufferLike>[] = []
+  private savedRevision = 0
+  private customModified?: Uint8Array<ArrayBufferLike>
   private externallyDirty = false
   private pageTextEditQueues = new Map<string, Promise<void>>()
   filePath?: string
@@ -211,6 +220,7 @@ export class PdfDocumentModel {
     model.document = await PDFDocument.load(data, { updateMetadata: false })
     model.currentBytes = new Uint8Array(data)
     model.savedBytes = model.currentBytes
+    model.savedRevision = revision(model.document)
     model.filePath = path
     model.fileName = name || path?.split(/[\\/]/).pop() || '未命名.pdf'
     return model
@@ -380,16 +390,33 @@ export class PdfDocumentModel {
     return this.annotationEntries().some(({dict}) => legacyAnnotationText(this.document, dict))
   }
 
-  async prepareSave(): Promise<PreparedPdfSave> {
-    if (!this.hasLegacyAnnotationRichText()) return { data: this.bytes }
+  documentInfo() { return { ...documentInfo(this.document), bytes: this.currentBytes.byteLength } }
+
+  async updateDocumentInfo(changes: Record<string,string>, fonts?: FontChanges) {
+    const previous = this.currentBytes
+    try {
+      await updateDocumentInfo(this.document, changes, fonts)
+      await this.commit()
+      if (changes.ModDate) this.customModified = this.currentBytes
+    } catch (error) {
+      await this.restoreHistory(previous)
+      throw error
+    }
+  }
+
+  async prepareSave(editor?: string): Promise<PreparedPdfSave> {
+    const repair = this.hasLegacyAnnotationRichText()
+    if (!repair && !(editor && this.dirty)) return { data: this.bytes }
     const repairedDocument = await PDFDocument.load(this.currentBytes, { updateMetadata: false })
-    this.repairLegacyAnnotationText(repairedDocument)
+    if (repair) this.repairLegacyAnnotationText(repairedDocument)
+    if (editor) recordSave(repairedDocument, editor, this.savedRevision, this.currentBytes === this.customModified)
     return { data: await repairedDocument.save({ useObjectStreams: false, addDefaultPage: false }), repairedDocument }
   }
 
   markSaved(path: string | undefined, prepared?: PreparedPdfSave): void {
     if (prepared?.repairedDocument) {
       this.document = prepared.repairedDocument
+      this.savedRevision = revision(this.document)
       this.currentBytes = Uint8Array.from(prepared.data)
     }
     if (path) {
@@ -397,6 +424,7 @@ export class PdfDocumentModel {
       this.fileName = path.split(/[\\/]/).pop() || this.fileName
     }
     this.savedBytes = this.currentBytes
+    this.customModified = undefined
     this.externallyDirty = false
     this.dirty = false
   }
@@ -1047,7 +1075,7 @@ export class PdfDocumentModel {
         color,
         reply,
         rects: quads.length ? pdfQuadsToDisplayRects(quads, geometry) : [pdfBoundsToDisplayRect(rect, geometry)],
-        createdAt: decodeObject(this.document, entry.dict.get(PDFName.of('M')))
+        createdAt: decodeObject(this.document, entry.dict.get(PDFName.of('CreationDate'))) || decodeObject(this.document, entry.dict.get(PDFName.of('M')))
       }]
     })
   }
@@ -1184,7 +1212,7 @@ export class PdfDocumentModel {
     return { ...request, rects: request.rects.map((rect) => ({ ...rect })), content: request.content || '', reason: request.reason?.trim() || undefined, page, geometry, normalized }
   }
 
-  private appendAnnotation({ page, geometry, normalized, kind, content = '', color: colorValue, groupId, author, reason, marks, aiGenerated, aiRevision, rects }: PreparedAnnotation, retainedId?: string): string {
+  private appendAnnotation({ page, geometry, normalized, kind, content = '', color: colorValue, groupId, author, reason, marks, aiGenerated, aiRevision, rects }: PreparedAnnotation, retainedId?: string, createdAt?: string): string {
     const id = retainedId || `pdfuck-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const bounds = rectUnion(normalized)
     const colorHex = normalizeHexColor(colorValue, DEFAULT_ANNOTATION_COLOR[kind])
@@ -1203,7 +1231,8 @@ export class PdfDocumentModel {
     }
     if (groupId) dictionary.set(PDFName.of('PDFuckGroup'), pdfString(groupId))
     if (reason) dictionary.set(PDFName.of('PDFuckReason'), pdfString(reason))
-    dictionary.set(PDFName.of('M'), PDFString.fromDate(new Date()))
+    if (createdAt) dictionary.set(PDFName.of('CreationDate'), PDFString.of(createdAt))
+    touchAnnotation(dictionary)
     dictionary.set(PDFName.of('C'), this.document.context.obj(color))
     dictionary.set(PDFName.of('PDFuckColor'), pdfString(colorHex))
     dictionary.set(PDFName.of('CA'), PDFNumber.of(kind === 'highlight' ? 0.35 : 1))
@@ -1250,7 +1279,7 @@ export class PdfDocumentModel {
         indices.push(entry.index);byPage.set(entry.page,indices)
       }
       byPage.forEach((indices,page)=>indices.sort((a,b)=>b-a).forEach(index=>page.node.Annots()?.remove(index)))
-      const ids = writes.map(write=>write.unchanged?write.id!:this.appendAnnotation(this.prepareAnnotation(write.request),write.id))
+      const ids = writes.map(write=>write.unchanged?write.id!:this.appendAnnotation(this.prepareAnnotation(write.request),write.id,write.id ? records.find(r=>r.id===write.id)?.createdAt : undefined))
       if (changed.length) await this.commit()
       return ids
     } catch (error) {
@@ -1288,7 +1317,7 @@ export class PdfDocumentModel {
     const dict = this.findAnnotation(id).dict
     writeAnnotationText(dict, content)
     dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true'))
-    dict.set(PDFName.of('M'), PDFString.fromDate(new Date()))
+    touchAnnotation(dict)
     await this.commit()
   }
 
@@ -1336,7 +1365,7 @@ export class PdfDocumentModel {
 
   async updateAnnotationColor(id: string, color: string): Promise<void> {
     const dict = this.findAnnotation(id).dict
-    this.setAnnotationColor(dict, color); dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true')); dict.set(PDFName.of('M'), PDFString.fromDate(new Date()))
+    this.setAnnotationColor(dict, color); dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true')); touchAnnotation(dict)
     await this.commit()
   }
 
@@ -1349,7 +1378,7 @@ export class PdfDocumentModel {
     const modifiedAt = PDFString.fromDate(new Date())
     for (const candidate of entries) {
       this.setAnnotationReply(candidate.dict, reply)
-      candidate.dict.set(PDFName.of('M'), modifiedAt)
+      touchAnnotation(candidate.dict, modifiedAt)
     }
     await this.commit()
   }
@@ -1362,7 +1391,7 @@ export class PdfDocumentModel {
       dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true'))
       writeAnnotationText(dict, content, marks)
       this.setAnnotationColor(dict, color); this.setAnnotationReply(dict, reply)
-      dict.set(PDFName.of('M'), PDFString.fromDate(new Date()))
+      touchAnnotation(dict)
     }
     await this.commit()
   }
@@ -1383,6 +1412,7 @@ export class PdfDocumentModel {
       dict.set(PDFName.of('QuadPoints'), this.document.context.obj(displayRectsToPdfQuads(shifted, geometry)))
     }
     dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true'))
+    touchAnnotation(dict)
     await this.commit()
   }
 

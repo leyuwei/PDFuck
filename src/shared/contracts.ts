@@ -105,7 +105,14 @@ export interface PdfSecurityInfo {
   changedAfterSigning?: boolean
 }
 
+export interface PdfProtection {
+  action: 'protect' | 'remove'
+  password: string
+}
+
 export interface SavePdfRequest {
+  protection?: PdfProtection
+  copyOnly?: boolean
   data: Uint8Array
   currentPath?: string
   saveAs?: boolean

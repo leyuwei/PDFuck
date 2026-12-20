@@ -12,17 +12,19 @@ function AuthorGlyph({ size = 15 }: { size?: number }) {
 interface Props {
   author: string
   showAuthors: boolean
+  showDates: boolean
   theme: 'light' | 'dark'
   accent: string
-  onSave(author: string, showAuthors: boolean): void
+  onSave(author: string, showAuthors: boolean, showDates: boolean): void
 }
 
-export function AnnotationAuthorSettings({ author, showAuthors, theme, accent, onSave }: Props) {
+export function AnnotationAuthorSettings({ author, showAuthors, showDates, theme, accent, onSave }: Props) {
   useInterfaceLanguage()
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [name, setName] = useState(author)
   const [show, setShow] = useState(showAuthors)
+  const [dates, setDates] = useState(showDates)
   const floating = useFloatingWindow(open, false, { storageKey: 'pdfuck.annotation-author-window.v1' })
   const anchor = trigger.current?.getBoundingClientRect()
   const initialPosition = { left: Math.max(10, Math.min(window.innerWidth - 340, (anchor?.right || window.innerWidth - 20) - 330)), top: Math.max(10, Math.min(window.innerHeight - 330, (anchor?.bottom || 70) + 8)) }
@@ -33,12 +35,12 @@ export function AnnotationAuthorSettings({ author, showAuthors, theme, accent, o
 
   useEffect(() => {
     if (!open) return
-    setName(author); setShow(showAuthors)
-  }, [author, open, showAuthors])
+    setName(author); setShow(showAuthors); setDates(showDates)
+  }, [author, open, showAuthors, showDates])
 
   const save = () => {
     if (!valid) return
-    onSave(normalized, show)
+    onSave(normalized, show, dates)
     setOpen(false)
   }
 
@@ -51,6 +53,7 @@ export function AnnotationAuthorSettings({ author, showAuthors, theme, accent, o
       <div className="annotation-author-body">
         <label className={`annotation-author-name${valid ? '' : ' invalid'}`}><span>{ui("ui.authorName")}</span><input autoFocus value={name} maxLength={MAX_ANNOTATION_AUTHOR_LENGTH} placeholder={ui("ui.enterAnAuthorName")} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); save() } }} /><small>{ui("ui.theNameIsSavedOnThisDeviceAndWrittenInto")}</small></label>
         <button type="button" className="annotation-author-visible annotation-author-switch" role="switch" aria-checked={show} onClick={() => setShow((value) => !value)}><b>{ui("ui.showAuthorsInTheList")}</b><i className="settings-switch-track" aria-hidden="true" /></button>
+        <button type="button" className="annotation-author-visible annotation-author-switch" role="switch" aria-checked={dates} onClick={() => setDates(value => !value)}><b>{ui("info.showDates")}</b><i className="settings-switch-track" aria-hidden="true" /></button>
         <div className="annotation-author-preview"><span>{ui("ui.listPreview")}</span><b className="annotation-author-badge" style={badgeStyle} title={normalized}><i /><span dir="auto">{normalized}</span></b></div>
       </div>
     </ScrollWindow>, document.body)}

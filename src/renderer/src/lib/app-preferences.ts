@@ -34,11 +34,12 @@ export interface AppPreferences {
   annotationAuthor: string
   /** Reveal compact, colour-coded author badges inside annotation content cells. */
   showAnnotationAuthors: boolean
+  showAnnotationDates: boolean
 }
 
 const KEY = 'pdfuck.preferences.v1'
 export const DEFAULT_ACCENT = '#5575de'
-const fallback: AppPreferences = { theme: 'light', pageFit: 'none', documentBackgrounds: {}, annotationAuthor: DEFAULT_ANNOTATION_AUTHOR, showAnnotationAuthors: false }
+const fallback: AppPreferences = { theme: 'light', pageFit: 'none', documentBackgrounds: {}, annotationAuthor: DEFAULT_ANNOTATION_AUTHOR, showAnnotationAuthors: false, showAnnotationDates: true }
 
 function validColor(value: unknown): value is string { return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) }
 
@@ -49,7 +50,7 @@ export function loadPreferences(): AppPreferences {
     // as the default so the new restore action accurately reflects its state.
     const accent = validColor(value.accent) && value.accent.toLowerCase() !== DEFAULT_ACCENT ? value.accent : undefined
     const pageFit: PageFitPreference = value.pageFit === 'width' || value.pageFit === 'page' ? value.pageFit : value.fitWidth === true ? 'width' : 'none'
-    return { theme: value.theme === 'dark' ? 'dark' : 'light', accent, pageFit, documentBackgrounds: value.documentBackgrounds && typeof value.documentBackgrounds === 'object' ? value.documentBackgrounds : {}, annotationAuthor: normalizeAnnotationAuthor(value.annotationAuthor), showAnnotationAuthors: value.showAnnotationAuthors === true }
+    return { theme: value.theme === 'dark' ? 'dark' : 'light', accent, pageFit, documentBackgrounds: value.documentBackgrounds && typeof value.documentBackgrounds === 'object' ? value.documentBackgrounds : {}, annotationAuthor: normalizeAnnotationAuthor(value.annotationAuthor), showAnnotationAuthors: value.showAnnotationAuthors === true, showAnnotationDates: value.showAnnotationDates !== false }
   } catch { return fallback }
 }
 

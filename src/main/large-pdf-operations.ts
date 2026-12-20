@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { PDFDocument } from 'pdf-lib'
-import { PDF_EDIT_SLICE_MAX_BYTES, type LargePdfBookmark, type PageArrangement } from '../shared/contracts'
+import { PDF_EDIT_SLICE_MAX_BYTES, type LargePdfBookmark, type PageArrangement, type PdfProtection } from '../shared/contracts'
 import { validPageArrangement } from '../shared/page-arrangement'
 import type { StagedPdfPage } from './pdf-range-files'
 import { convertPdfFileToEps } from './eps-export'
@@ -33,6 +33,33 @@ async function temporary<T>(directory: string, operation: (folder: string) => Pr
   const folder = await mkdtemp(join(root, '.pdfuck-'))
   try { return await operation(folder) }
   finally { if (dirname(resolve(folder)) === root) await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined) }
+}
+
+// Supply the job on stdin so passwords never appear in process arguments or response files.
+export async function changePdfProtection(command: string, data: Uint8Array, protection: PdfProtection) {
+  const {action, password} = protection
+  if (!['protect','remove'].includes(action) || typeof password !== 'string' || !password ||
+      /[\r\n\0]/.test(password) || Buffer.byteLength(password) > (action === 'protect' ? 127 : 4096)) throw new Error('info.passwordInvalid')
+  return temporary(tmpdir(), async folder => {
+    const input = join(folder, 'input.pdf')
+    await writeFile(input, data, {mode:0o600})
+    const run = (args: string[]) => new Promise<Buffer>((resolve,reject) => {
+      const fail = () => reject(new Error('info.protectionFailed'))
+      const child = execFile(command, ['@-'], {encoding:'buffer',windowsHide:true,timeout:120000,maxBuffer:Math.max(data.length*2, 16777216)},
+        (err,out) => err ? fail() : resolve(out))
+      child.stdin?.on('error',fail)
+      child.stdin?.end(['--warning-exit-0', ...args, ''].join('\n'), 'utf8')
+    })
+    const auth = action === 'remove' ? ['--password='+password] : []
+    const report = await run([...auth,'--json=2','--json-key=encrypt',input])
+    const {encrypt} = JSON.parse(report.toString('utf8'))
+    if (action === 'remove' ? !encrypt.encrypted || !encrypt.ownerpasswordmatched : encrypt.encrypted) throw new Error('info.protectionFailed')
+    const options = action === 'remove' ? ['--decrypt'] :
+      ['--encrypt','--user-password='+password,'--owner-password='+password,'--bits=256','--']
+    const output = await run([...auth,input,...options,'-'])
+    if (!output.subarray(0,5).equals(Buffer.from('%PDF-'))) throw new Error('info.protectionFailed')
+    return output
+  })
 }
 
 export async function largePdfPageCount(command: string, input: string): Promise<number> {

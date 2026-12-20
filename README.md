@@ -2,7 +2,98 @@
 
 # PDFuck - A Tiny AI-Empowered Document Editor
 
-[简体中文](#chinese) · [English](#english)
+[English](#english) · [简体中文](#chinese)
+
+<a id="english"></a>
+
+## English
+
+<img width="960" alt="PDFuck demo in English" src="promo/output/PDFuck-promo-en-small.gif" />
+
+**A document editor for close reading, peer review, and revision.**
+
+Available on Windows and macOS in ten interface languages. Read, write, edit, and review in one workspace.
+
+[Download](https://github.com/leyuwei/PDFuck/releases) · [Packaging guide](PACKAGING_GUIDE.md) · [Interface guidelines](docs/VI-TYPOGRAPHY.md)
+
+### Highlights
+
+- **Write Markdown or TXT, work with real PDFs**: share an editor with left line numbers, synchronized scrolling, independent undo, and search. TXT stays literal, without Markdown parsing. Customize five layout templates, then edit, annotate, or print the generated PDF. Save source and PDF separately.
+- **Keep text and encoding readable**: see document and selection counts plus encoding in the status bar. Detect common encodings, reread with a chosen encoding, or convert on save. Editor colors adapt to the paper background and theme.
+- **Read complex papers comfortably**: select text across columns and pages, including inline equations, superscripts, and subscripts. Copying cleans up line breaks and split words; figure lookup, section bookmarks, and citation links help you find the source.
+- **AI review anchored to the text**: check language, logic, mathematical reasoning, and structure with in-document annotations. Get contextual revision suggestions, translate selections, interpret figures, and export reports with their source material.
+- **Turn annotations into a revision checklist**: identify reviewers and track items as Done, Think about it, or Won’t do. Markdown content, in-document cards, and replies are saved with the PDF.
+- **Select and copy scanned text**: local OCR supports 11 languages, including Chinese and English. Download the engine and selected language on first use, then recognize text offline. Save recognized text inside the PDF while preserving page appearance.
+- **Check grammar locally**: multilingual LanguageTool rules provide explanations, replacement suggestions and PDF destinations. Download resources on demand with pause, resume, interruption recovery and proxy settings; documents stay local. Rule coverage varies by language; Korean grammar is unsupported.
+- **Edit and export in one place**: add text, images, shapes, and batch watermarks; crop figures, manage pages, and print. Import EPS, export vector EPS, and inspect encryption permissions and digital signatures.
+
+### Install and get started
+
+Choose a build for your platform from the [download page](https://github.com/leyuwei/PDFuck/releases):
+
+| Platform | Installation |
+| --- | --- |
+| Windows | Use the file ending in `Windows-Setup.exe` to install, or `Windows.exe` for the portable app. |
+| macOS | Download the DMG for your architecture and drag PDFuck into Applications. |
+
+Open or drop a document to begin. Change language, theme, paper background, and interface size under **View**; use **Document tabs** to save and restore a group of files.
+
+### Reading and editing
+
+Use **Edit page text** to change existing text, or **Add text to page** to place a text box. Drag added text, resize it, or double-click to edit it. Page edits support undo and redo. Select and copy native PDF form text, or fill fields directly in **Edit** mode; changes apply when leaving a field. Multiline values, linked fields, saving and reopening preserve the form structure and read-only restrictions. Files in temporary folders show an amber clock icon on their document tab; hover for the save-copy reminder.
+
+Open **Edit → Content → Document memo** for a floating note you can drag and resize. Enter multiple lines, let text wrap to the note width, and select any portion to copy. Reopening the document on the same device restores the memo content and whether it was open.
+
+Text selection skips overlay watermarks while retaining faint footnotes and ordinary rotated labels.
+
+Start a selection inside a table cell to select its text and wrapped lines while keeping the selection within that cell. **Figures & tables** displays translucent regions with a clickable index; body-text selections skip separate figures and captions.
+
+Citation links, figures and tables, and abbreviation lookup show their enabled state on the buttons and remember it for each document. A waiting notice appears during analysis. Bookmark jumps briefly highlight the destination text.
+
+Repeated Lab reviews coalesce overlapping notes and keep one complete rewrite for the same source range. Manual annotations, edits and replies remain protected.
+
+### Writing and saving
+
+Use the new-document icon immediately before **Save** to create a blank Markdown or TXT document. The editor then reminds you to save; the first save asks for a local path. Tab inserts a tab or indents selected lines, Shift+Tab outdents, and Esc moves focus out of the editor. Indentation supports undo and redo.
+
+In Markdown and TXT, Ctrl/Cmd+S saves the source; **Save PDF** exports the preview separately. PDF page tools, annotations, OCR, and printing are disabled in editor-only view and available with the PDF preview.
+
+The wrap icon in the source footer switches between horizontal scrolling and wrapping to the editor width, and remembers your choice. The left gutter uses a separate background and smaller, muted digits. Each source line is numbered once; wrapped continuation rows stay blank without changing the document.
+
+Under **Annotations → Lab**, polish, revise, translate, or automatically review source selections. Apply results directly to the source, append full reviews at the end, and undo changes. Ordinary PDF edits and annotations do not change the source. Rebuilding an edited preview requires confirmation, so save the PDF first.
+
+The encoding button supports UTF-8 with or without BOM, UTF-16 LE/BE, GB18030, Big5, Shift JIS, EUC-KR, and Windows-1251/1252. Ambiguous files can be reread using a chosen encoding. Conversion writes on save and rejects unrepresentable characters instead of silently losing text. Original line endings are retained. Counts treat Han characters and Japanese kana individually and other languages as words, excluding whitespace, punctuation, and emoji; Markdown is counted as raw source.
+
+### Optional features and data handling
+
+**AI**: enter an endpoint, API key, and model name under **Annotations → Lab → Model settings**, then activate the configuration. Multiple providers and compatible endpoints are supported; figure interpretation requires an image-capable model.
+
+Ordinary editing, Markdown/TXT rendering, encoding conversion, and OCR run locally. AI features send selected text, document content, or an image region to the active provider.
+
+**Format conversion**: EPS import requires Ghostscript; vector EPS export requires Poppler’s `pdftocairo`. Office import uses Microsoft Office on Windows or LibreOffice across platforms. On macOS, install the EPS tools with `brew install ghostscript poppler`.
+
+### Development
+
+Requires **Node.js 22.4+**:
+
+```bash
+npm ci
+npm run dev
+```
+
+`npm run build` runs type checking, unit tests, translation and typography audits, then creates a production build. See the [packaging guide](PACKAGING_GUIDE.md) for platform builds, signing, and release instructions.
+
+See the [testing guide](tests/README.md) for test commands, fixtures and directory conventions.
+
+The Electron main process in `src/main` handles files, windows, printing, AI requests, and OCR. `src/preload` and `src/shared` provide the secure bridge and shared contracts; `src/renderer/src` contains the React interface.
+
+### Open source and license
+
+Built with [Electron](https://github.com/electron/electron), [React](https://github.com/facebook/react), [PDF.js](https://github.com/mozilla/pdf.js), [pdf-lib](https://github.com/Hopding/pdf-lib), [QPDF](https://github.com/qpdf/qpdf), [PDFium](https://pdfium.googlesource.com/pdfium/), [windows-pdf-printer-native](https://github.com/ClemersonAssuncao/windows-pdf-printer-native), [Koffi](https://github.com/Koromix/koffi), [Tesseract.js](https://github.com/naptha/tesseract.js), [LanguageTool](https://github.com/languagetool-org/languagetool), [Temurin](https://github.com/adoptium/temurin17-binaries), [react-markdown](https://github.com/remarkjs/react-markdown), and [remark-gfm](https://github.com/remarkjs/remark-gfm). See [package.json](package.json) for dependencies and the [OCR notice](resources/OCR-NOTICE.txt) for OCR provenance and licenses. Optional converters are installed separately and retain their own licenses.
+
+Licensed under [MIT](LICENSE). © 2026 [leyuwei](https://github.com/leyuwei)
+
+---
 
 <a id="chinese"></a>
 
@@ -93,94 +184,3 @@ Electron 主进程位于 `src/main`，负责本地文件、窗口、打印、AI 
 基于 [Electron](https://github.com/electron/electron)、[React](https://github.com/facebook/react)、[PDF.js](https://github.com/mozilla/pdf.js)、[pdf-lib](https://github.com/Hopding/pdf-lib)、[QPDF](https://github.com/qpdf/qpdf)、[PDFium](https://pdfium.googlesource.com/pdfium/)、[windows-pdf-printer-native](https://github.com/ClemersonAssuncao/windows-pdf-printer-native)、[Koffi](https://github.com/Koromix/koffi)、[Tesseract.js](https://github.com/naptha/tesseract.js)、[LanguageTool](https://github.com/languagetool-org/languagetool)、[Temurin](https://github.com/adoptium/temurin17-binaries)、[react-markdown](https://github.com/remarkjs/react-markdown) 和 [remark-gfm](https://github.com/remarkjs/remark-gfm) 构建。完整依赖见 [package.json](package.json)，OCR 来源与许可见 [OCR 说明](resources/OCR-NOTICE.txt)。可选转换工具由用户另行安装，遵循各自许可证。
 
 本项目采用 [MIT 许可证](LICENSE)。© 2026 [leyuwei](https://github.com/leyuwei)
-
----
-
-<a id="english"></a>
-
-## English
-
-<img width="960" alt="PDFuck demo in English" src="promo/output/PDFuck-promo-en-small.gif" />
-
-**A document editor for close reading, peer review, and revision.**
-
-Available on Windows and macOS in ten interface languages. Read, write, edit, and review in one workspace.
-
-[Download](https://github.com/leyuwei/PDFuck/releases) · [Packaging guide](PACKAGING_GUIDE.md) · [Interface guidelines](docs/VI-TYPOGRAPHY.md)
-
-### Highlights
-
-- **Write Markdown or TXT, work with real PDFs**: share an editor with left line numbers, synchronized scrolling, independent undo, and search. TXT stays literal, without Markdown parsing. Customize five layout templates, then edit, annotate, or print the generated PDF. Save source and PDF separately.
-- **Keep text and encoding readable**: see document and selection counts plus encoding in the status bar. Detect common encodings, reread with a chosen encoding, or convert on save. Editor colors adapt to the paper background and theme.
-- **Read complex papers comfortably**: select text across columns and pages, including inline equations, superscripts, and subscripts. Copying cleans up line breaks and split words; figure lookup, section bookmarks, and citation links help you find the source.
-- **AI review anchored to the text**: check language, logic, mathematical reasoning, and structure with in-document annotations. Get contextual revision suggestions, translate selections, interpret figures, and export reports with their source material.
-- **Turn annotations into a revision checklist**: identify reviewers and track items as Done, Think about it, or Won’t do. Markdown content, in-document cards, and replies are saved with the PDF.
-- **Select and copy scanned text**: local OCR supports 11 languages, including Chinese and English. Download the engine and selected language on first use, then recognize text offline. Save recognized text inside the PDF while preserving page appearance.
-- **Check grammar locally**: multilingual LanguageTool rules provide explanations, replacement suggestions and PDF destinations. Download resources on demand with pause, resume, interruption recovery and proxy settings; documents stay local. Rule coverage varies by language; Korean grammar is unsupported.
-- **Edit and export in one place**: add text, images, shapes, and batch watermarks; crop figures, manage pages, and print. Import EPS, export vector EPS, and inspect encryption permissions and digital signatures.
-
-### Install and get started
-
-Choose a build for your platform from the [download page](https://github.com/leyuwei/PDFuck/releases):
-
-| Platform | Installation |
-| --- | --- |
-| Windows | Use the file ending in `Windows-Setup.exe` to install, or `Windows.exe` for the portable app. |
-| macOS | Download the DMG for your architecture and drag PDFuck into Applications. |
-
-Open or drop a document to begin. Change language, theme, paper background, and interface size under **View**; use **Document tabs** to save and restore a group of files.
-
-### Reading and editing
-
-Use **Edit page text** to change existing text, or **Add text to page** to place a text box. Drag added text, resize it, or double-click to edit it. Page edits support undo and redo. Select and copy native PDF form text, or fill fields directly in **Edit** mode; changes apply when leaving a field. Multiline values, linked fields, saving and reopening preserve the form structure and read-only restrictions. Files in temporary folders show an amber clock icon on their document tab; hover for the save-copy reminder.
-
-Open **Edit → Content → Document memo** for a floating note you can drag and resize. Enter multiple lines, let text wrap to the note width, and select any portion to copy. Reopening the document on the same device restores the memo content and whether it was open.
-
-Text selection skips overlay watermarks while retaining faint footnotes and ordinary rotated labels.
-
-Start a selection inside a table cell to select its text and wrapped lines while keeping the selection within that cell. **Figures & tables** displays translucent regions with a clickable index; body-text selections skip separate figures and captions.
-
-Citation links, figures and tables, and abbreviation lookup show their enabled state on the buttons and remember it for each document. A waiting notice appears during analysis. Bookmark jumps briefly highlight the destination text.
-
-Repeated Lab reviews coalesce overlapping notes and keep one complete rewrite for the same source range. Manual annotations, edits and replies remain protected.
-
-### Writing and saving
-
-Use the new-document icon immediately before **Save** to create a blank Markdown or TXT document. The editor then reminds you to save; the first save asks for a local path. Tab inserts a tab or indents selected lines, Shift+Tab outdents, and Esc moves focus out of the editor. Indentation supports undo and redo.
-
-In Markdown and TXT, Ctrl/Cmd+S saves the source; **Save PDF** exports the preview separately. PDF page tools, annotations, OCR, and printing are disabled in editor-only view and available with the PDF preview.
-
-The wrap icon in the source footer switches between horizontal scrolling and wrapping to the editor width, and remembers your choice. The left gutter uses a separate background and smaller, muted digits. Each source line is numbered once; wrapped continuation rows stay blank without changing the document.
-
-Under **Annotations → Lab**, polish, revise, translate, or automatically review source selections. Apply results directly to the source, append full reviews at the end, and undo changes. Ordinary PDF edits and annotations do not change the source. Rebuilding an edited preview requires confirmation, so save the PDF first.
-
-The encoding button supports UTF-8 with or without BOM, UTF-16 LE/BE, GB18030, Big5, Shift JIS, EUC-KR, and Windows-1251/1252. Ambiguous files can be reread using a chosen encoding. Conversion writes on save and rejects unrepresentable characters instead of silently losing text. Original line endings are retained. Counts treat Han characters and Japanese kana individually and other languages as words, excluding whitespace, punctuation, and emoji; Markdown is counted as raw source.
-
-### Optional features and data handling
-
-**AI**: enter an endpoint, API key, and model name under **Annotations → Lab → Model settings**, then activate the configuration. Multiple providers and compatible endpoints are supported; figure interpretation requires an image-capable model.
-
-Ordinary editing, Markdown/TXT rendering, encoding conversion, and OCR run locally. AI features send selected text, document content, or an image region to the active provider.
-
-**Format conversion**: EPS import requires Ghostscript; vector EPS export requires Poppler’s `pdftocairo`. Office import uses Microsoft Office on Windows or LibreOffice across platforms. On macOS, install the EPS tools with `brew install ghostscript poppler`.
-
-### Development
-
-Requires **Node.js 22.4+**:
-
-```bash
-npm ci
-npm run dev
-```
-
-`npm run build` runs type checking, unit tests, translation and typography audits, then creates a production build. See the [packaging guide](PACKAGING_GUIDE.md) for platform builds, signing, and release instructions.
-
-See the [testing guide](tests/README.md) for test commands, fixtures and directory conventions.
-
-The Electron main process in `src/main` handles files, windows, printing, AI requests, and OCR. `src/preload` and `src/shared` provide the secure bridge and shared contracts; `src/renderer/src` contains the React interface.
-
-### Open source and license
-
-Built with [Electron](https://github.com/electron/electron), [React](https://github.com/facebook/react), [PDF.js](https://github.com/mozilla/pdf.js), [pdf-lib](https://github.com/Hopding/pdf-lib), [QPDF](https://github.com/qpdf/qpdf), [PDFium](https://pdfium.googlesource.com/pdfium/), [windows-pdf-printer-native](https://github.com/ClemersonAssuncao/windows-pdf-printer-native), [Koffi](https://github.com/Koromix/koffi), [Tesseract.js](https://github.com/naptha/tesseract.js), [LanguageTool](https://github.com/languagetool-org/languagetool), [Temurin](https://github.com/adoptium/temurin17-binaries), [react-markdown](https://github.com/remarkjs/react-markdown), and [remark-gfm](https://github.com/remarkjs/remark-gfm). See [package.json](package.json) for dependencies and the [OCR notice](resources/OCR-NOTICE.txt) for OCR provenance and licenses. Optional converters are installed separately and retain their own licenses.
-
-Licensed under [MIT](LICENSE). © 2026 [leyuwei](https://github.com/leyuwei)

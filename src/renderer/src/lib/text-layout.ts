@@ -8,7 +8,7 @@ import { normalizeTextSpacing } from '../../../shared/text-spacing'
 import type { PageGraphic } from './page-visuals'
 import type { MarginRegion } from './page-margins'
 
-export interface WordBox { text: string; rect: PdfRect; selectionRect?: PdfRect; visualRegion?: number; tableCell?: number; tableCellRect?: PdfRect; order: number; boundaries?: number[]; spaceAfter?: { text: string; width: number }; rtl?: boolean; baselineY?: number; lineBreakAfter?: boolean; column?: number; columnAmbiguous?: boolean; visualBlock?: number; ruledEquation?: { top: number; bottom: number }; textRun?: number; textRunRect?: PdfRect; columnBoundaries?: number[]; bodyBand?: number; rotated?: true }
+export interface WordBox { text: string; rect: PdfRect; selectionRect?: PdfRect; visualRegion?: number; tableCell?: number; tableCellRect?: PdfRect; order: number; boundaries?: number[]; spaceAfter?: { text: string; width: number }; rtl?: boolean; baselineY?: number; lineBreakAfter?: boolean; column?: number; columnAmbiguous?: boolean; visualBlock?: number; ruledEquation?: { top: number; bottom: number }; textRun?: number; textRunRect?: PdfRect; columnBoundaries?: number[]; bodyBand?: number; rotated?: true; dropCapLine?: PdfRect }
 export interface TextPosition { wordIndex: number; offset: number }
 export interface TextCaret extends TextPosition { x: number; y: number; height: number }
 export interface PdfFontDetails { name?: string; loadedName?: string; bold?: boolean; italic?: boolean; native?: NativeTextFont }
@@ -306,7 +306,8 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
   const pieces: string[] = [], rects: PdfRect[] = [], rectColumns: Array<number | string | undefined> = [], rectBaselines: Array<number | undefined> = []
   const startWord = words[start.wordIndex], endWord = words[end.wordIndex]
   if (!startWord || !endWord) return undefined
-  const endpointHeight = Math.max(startWord?.rect.height || 0, endWord?.rect.height || 0)
+  const lineHeight = (word: WordBox) => (word.dropCapLine || word.rect).height
+  const endpointHeight = Math.max(lineHeight(startWord), lineHeight(endWord))
   // Small scripts/fraction parts belong to the nearest adjacent body row.
   // Their glyph tops may sit outside the drag band; neither band clipping nor
   // reading order should treat a denominator as the start of the following row.
@@ -321,14 +322,14 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
         if (gap <= endpointHeight * 1.6 && dy <= endpointHeight && dy < distance) { nearest = candidate; distance = dy }
       }
     }
-    visualY.set(word, nearest?.rect.y ?? word.rect.y)
+    visualY.set(word, word.dropCapLine?.y ?? nearest?.rect.y ?? word.rect.y)
   }
   const rowY = (word: WordBox): number => visualY.get(word)!
   const endpointYGap = Math.abs(rowY(startWord) - rowY(endWord))
   const sameColumnBand = anchorColumn !== undefined && anchorColumn === focusColumn
   const readingDirection = startWord.rtl || endWord.rtl ? -1 : 1
   const visualOrder = (left: WordBox, right: WordBox): number => {
-    const height = Math.max(left.rect.height, right.rect.height, endpointHeight)
+    const height = Math.max(lineHeight(left), lineHeight(right), endpointHeight)
     const yDifference = rowY(left) - rowY(right)
     // Stacked parts at the same x read top-to-bottom, before the following prose.
     const horizontalOverlap = Math.min(left.rect.x + left.rect.width, right.rect.x + right.rect.width) - Math.max(left.rect.x, right.rect.x)
@@ -411,6 +412,7 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
       const wordIndex = start.wordIndex + index
       return { wordIndex, from: wordIndex === start.wordIndex ? start.offset : 0, to: wordIndex === end.wordIndex ? end.offset : Array.from(words[wordIndex]?.text || '').length }
     })
+  let previousWord: WordBox | undefined
   for (const entry of selectionEntries) {
     const wordIndex = entry.wordIndex
     const word = words[wordIndex]
@@ -428,8 +430,9 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
     const to = wordIndex === start.wordIndex || wordIndex === end.wordIndex ? Math.max(0, Math.min(count, entry.to)) : count
     if (to <= from) continue
     const piece = chars.slice(from, to).join('')
-    if (pieces.length && !/\s$/u.test(pieces.at(-1)!) && !/^\s/u.test(piece)) pieces.push(' ')
+    if (pieces.length && !previousWord?.dropCapLine && !/\s$/u.test(pieces.at(-1)!) && !/^\s/u.test(piece)) pieces.push(' ')
     pieces.push(piece)
+    previousWord = word
     const left = boundaryAt(word, from), right = boundaryAt(word, to)
     const display = word.selectionRect || word.rect
     rects.push({ x: word.rect.x + Math.min(left, right), y: display.y, width: Math.abs(right - left), height: display.height })
@@ -865,6 +868,21 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
   const horizontalWords = new Set(words.filter(word => !word.rotated && !fontDetails[items[word.textRun!].fontName]?.native?.vertical))
   const marginNumbers=pageLineNumbers(words,graphics)
   for(let index=words.length-1;index>=0;index--)if(marginNumbers.has(words[index]))words.splice(index,1)
+  for (const [word, region] of pageMargins?.(words) ?? []) word.visualRegion = region
+  const heights = words.map((word) => word.rect.height).sort((left, right) => left - right)
+  const medianHeight = heights[Math.floor(heights.length / 2)] || 10
+  const dropped = new Map<WordBox,WordBox>()
+  // A dropped initial spans several baselines but reads with the top row.
+  for (const cap of words) {
+    if (cap.rect.height < medianHeight * 1.8 || !/^\p{L}$/u.test(cap.text) || cap.rotated || cap.visualRegion !== undefined) continue
+    const beside = words.filter(w => w.visualRegion === undefined && w.rect.height < cap.rect.height*.65 &&
+      w.rect.x >= cap.rect.x + cap.rect.width - medianHeight*.3 && w.rect.x <= cap.rect.x + cap.rect.width + medianHeight &&
+      w.rect.y >= cap.rect.y - medianHeight*.6 && w.rect.y < cap.rect.y + cap.rect.height)
+    const first = beside.sort((a,b) => a.rect.y-b.rect.y || a.rect.x-b.rect.x)[0]
+    if (!first || !beside.some(w => w.rect.y - first.rect.y > first.rect.height*.8)) continue
+    cap.dropCapLine = first.rect
+    dropped.set(cap, first)
+  }
   // PDF.js generally follows content-stream order, but mathematical
   // expressions are frequently emitted as independent text objects and can
   // appear before/after their surrounding prose in that order. Reconstruct
@@ -877,6 +895,7 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
     return { x, y, width: Math.max(bounds.x + bounds.width, word.rect.x + word.rect.width) - x, height: Math.max(bounds.y + bounds.height, word.rect.y + word.rect.height) - y }
   }, { ...line.words[0].rect })
   const verticalCompatible = (line: WordLine, word: WordBox): boolean => {
+    if (word.dropCapLine || line.words[0].dropCapLine || line.words[0].visualRegion !== word.visualRegion) return false
     if (line.baselineY !== undefined && word.baselineY !== undefined) {
       const baselineDistance = Math.abs(line.baselineY - word.baselineY)
       const smallestHeight = Math.min(line.fontHeight, word.rect.height)
@@ -915,7 +934,7 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
     if (!owner || word.baselineY === undefined) continue
     const wordBaseline = word.baselineY
     const target = lines
-      .filter((line) => line !== owner && word.rect.x + word.rect.width >= line.rect.x && word.rect.x <= line.rect.x + line.rect.width)
+      .filter((line) => line !== owner && !line.words[0].dropCapLine && line.words[0].visualRegion === word.visualRegion && word.rect.x + word.rect.width >= line.rect.x && word.rect.x <= line.rect.x + line.rect.width)
       .sort((left, right) => Math.abs((left.baselineY ?? left.center) - wordBaseline) - Math.abs((right.baselineY ?? right.center) - wordBaseline))[0]
     if (target && Math.abs((target.baselineY ?? target.center) - wordBaseline) + 0.5 < Math.abs((owner.baselineY ?? owner.center) - wordBaseline)) {
       owner.words = owner.words.filter((item) => item !== word)
@@ -945,9 +964,6 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
     line.rect = lineBounds(line)
   }
   lines.sort((left, right) => (left.baselineY ?? left.top) - (right.baselineY ?? right.top) || Math.min(...left.words.map((word) => word.rect.x)) - Math.min(...right.words.map((word) => word.rect.x)))
-  for (const [word, region] of pageMargins?.(words) ?? []) word.visualRegion = region
-  const heights = words.map((word) => word.rect.height).sort((left, right) => left - right)
-  const medianHeight = heights[Math.floor(heights.length / 2)] || 10
   // Repeated horizontal rules bound tables/plots, whose cell gaps are not prose gutters.
   const allRules = graphics.flatMap(graphic => graphic.image ? [] : graphic.rules || [graphic.rect])
   const rules = allRules.filter(rect => rect.height <= medianHeight * .2 && rect.width >= medianHeight * 8)
@@ -1309,6 +1325,11 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
   const ordered = columns.flatMap((column) => column.runs
     .sort((left, right) => left.baselineY - right.baselineY || left.left - right.left)
     .flatMap((run) => run.words.filter(word => word.rtl).length > run.words.length / 2 ? [...run.words].reverse() : run.words))
+  for (const [cap, first] of dropped) {
+    if (first.column !== cap.column) continue
+    ordered.splice(ordered.indexOf(cap), 1)
+    ordered.splice(ordered.indexOf(first), 0, cap)
+  }
   // Keep whitespace out of column/paragraph detection, but give a real inline
   // gap its own caret interval. This also covers PDF.js synthetic space items.
   for (const line of lines) {
