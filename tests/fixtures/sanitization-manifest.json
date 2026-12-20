@@ -240,6 +240,145 @@
       "screenshotPages": [
         1
       ]
+    },
+    {
+      "file": "688ba7ffc4b452610cdde9ad379c27c3.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 175528,
+      "sha256": "7249a7a89586e5b568163f3ed7e0c3788d3b4ed7fd82c7e353463ad8a426ba55",
+      "sourceSlot": 1
+    },
+    {
+      "file": "49d7d5d4cb95feae7b946643301253e5.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 208364,
+      "sha256": "9ec0c14788fe353ff3d53fab7446b6c18cd45cd0429df6ca7e52b23a08c13859",
+      "sourceSlot": 2
+    },
+    {
+      "file": "4aeccb4afd905617973cddf3769f8bdb.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 110118,
+      "sha256": "78d548bcffd428c7fcb2f713a0a6a8b2aa293736f4fd0148ce6695edd342e900",
+      "sourceSlot": 1
+    },
+    {
+      "file": "fd554c1d917585050064b3f150a392f7.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 146765,
+      "sha256": "22b2a3c9ee8e7d75e6770855766ff81ce3d6a84e2a9d8b62f978c5b08cfa6b29",
+      "sourcePage": 10
+    },
+    {
+      "file": "b093bc86f923ac74a39b1003ba35c93a.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 72439,
+      "sha256": "1d1c753b37a4ebb7192d2c4eff67302eab27060474042fecd1774c0fd21aeb86",
+      "sourceSlot": 1
+    },
+    {
+      "file": "bd20b877f5623954a2be1ff7210d3cf2.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 73411,
+      "sha256": "a2993d424f6d64a7e31b2817a23beaba4e8ba5b97a4dfc3470a221d0662c6fe2",
+      "sourceSlot": 2
+    },
+    {
+      "file": "43758d35fbe94821a2cb6e877c271bd6.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 17763,
+      "sha256": "b4e8c561c3e1ce055f0df91352376b4afc87a0c68a5d9f72811784b96e52c60d"
+    },
+    {
+      "file": "a7264eca2cd44af9ad0a68ca83dbbbe5.pdf",
+      "pages": 9,
+      "widgets": 0,
+      "bytes": 724664,
+      "sha256": "683ed2d076387c862c98a7cdee283e103c0bef897849c5dd14081b7156d3342d"
+    },
+    {
+      "file": "5a9d8b21713c4e0b98c2a475f691e30d.pdf",
+      "pages": 19,
+      "widgets": 0,
+      "bytes": 922875,
+      "sha256": "bdbf83e6be4e982af02270426348009aad9e2ed2eb5688a3e66a8bacc656edee"
+    },
+    {
+      "file": "de7504b89709419a91bce0c0865e21e8.pdf",
+      "pages": 13,
+      "widgets": 0,
+      "bytes": 838509,
+      "sha256": "c9bf71b1647566415427c9d4fca111e059b2171775340d8f032848f14306ff9a"
+    },
+    {
+      "file": "e6462b903ff64e8f9e29d521c37224.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 33600,
+      "sha256": "5ded881cbca35177ed2f69876de4a6d18c2b1511926f98b9709c2bd8a58de7eb"
+    },
+    {
+      "file": "f4b71cd2768941dc90a7bb345484c44e.pdf",
+      "pages": 15,
+      "widgets": 0,
+      "bytes": 1271999,
+      "sha256": "f347d438539609dc704a4d34286aec4913da15d99346ee162bd0bd3084655b34"
+    },
+    {
+      "file": "4e26cd2ff752427ab6d67223245812ca.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 63374,
+      "sha256": "89f0c640e3eceaa5629651d112f3887e7ffadb1f21a5675d7c8e610984420f44"
+    },
+    {
+      "file": "64dcae10ddce4efa8dcc1175cd61d94a.pdf",
+      "pages": 5,
+      "widgets": 0,
+      "bytes": 440003,
+      "sha256": "0c155f3b8ccd43c0ce2152543ee655b92017613206a08fdec74bf22d250ed54f"
+    },
+    {
+      "file": "0cfe6596149f4d66bfaea668955c783b.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 56401,
+      "sha256": "de0be77e88147c49fe08c9a2ccf4246311592802456dc631ede372d0925599ff"
+    },
+    {
+      "file": "e0e1f40e6e7f42d097c964118c7926c0.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 23870,
+      "sha256": "f2e08407175b7bbd3196860b24e71fba92876323e9ff1240732dbf6957407c30"
+    },
+    {
+      "file": "154509eadd15468a84ea2631a441658a.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 33881,
+      "sha256": "5c5379c0de06bfce726422d619c015851303c019b53b6e8546ec3367ac37da32"
+    },
+    {
+      "file": "d2907545adcd400683bfce06c83f3cb6.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 103351,
+      "sha256": "bcfdb9e8dba46e96468a56be42cd0b1487ff3250b874c83958546209b18038b4"
+    },
+    {
+      "file": "bffe766cbc1e4716976055766d06fd11.pdf",
+      "pages": 1,
+      "widgets": 0,
+      "bytes": 116779,
+      "sha256": "541d174e25aa1faa1f40dccf751ef30508d3ce85078ba8121ba0785ce3fb1220"
     }
   ]
 }

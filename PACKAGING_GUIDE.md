@@ -1,5 +1,82 @@
 # PDFuck macOS / Windows 打包指引
 
+**2.3.0 浮窗内容布局修订（Windows x64）**。界面字号、新建文档、主题色、纸张背景和内存管理采用固定尺寸。打开文档、关于和页面导出的内容区随窗口伸缩。见 [浮窗内容布局修订](tests/docs/VALIDATION-2.3.0.md#浮窗内容布局修订)。
+
+**2.3.0 提示框尺寸修订（Windows x64）**。关闭确认、普通确认、错误及短验证窗口采用随内容呈现的固定尺寸，编辑、管理和长内容窗口继续支持缩放。见 [提示框尺寸修订](tests/docs/VALIDATION-2.3.0.md#提示框尺寸修订)。
+
+**2.3.0 浮窗缩放与单行标题修订（Windows x64）**。共用浮窗支持拖动边缘和角落调整大小，标题与副标题同排显示。沿用 2.3.0 版本号，见 [浮窗缩放与单行标题修订](tests/docs/VALIDATION-2.3.0.md#浮窗缩放与单行标题修订)。
+
+**2.3.0 内存管理与界面边界修订（Windows x64）**。新增常驻内存环、缓存释放和已保存后台标签页关闭操作。按钮标签使用单行省略，批注提示限制在页面可见范围内，固定底栏统一使用浮窗内边距。见 [内存管理与界面边界修订](tests/docs/VALIDATION-2.3.0.md#内存管理与界面边界修订)。
+
+**2.3.0 批注列表键盘修订（Windows x64）**。焦点在批注列表时，上下键选择相邻批注，并定位到 PDF 中对应的位置。沿用 2.3.0 版本号，见 [批注列表键盘修订](tests/docs/VALIDATION-2.3.0.md#批注列表键盘修订)。
+
+**2.3.0 PDF 文字光标修订（Windows x64）**。PDF 文字光标或选区激活时，方向键在文字中定位，视图留在当前位置。沿用 2.3.0 版本号，见 [PDF 文字光标修订](tests/docs/VALIDATION-2.3.0.md#pdf-文字光标修订)。
+
+**2.3.0 批注建议与浮窗底栏修订（Windows x64）**。批注的 AI 建议入口随编辑内容滚动，内嵌建议使用浮窗的可用宽度，固定底栏留出统一间距。沿用 2.3.0 版本号，见 [批注建议与浮窗底栏修订](tests/docs/VALIDATION-2.3.0.md#批注建议与浮窗底栏修订)。
+
+**2.3.0 浮窗布局修订（Windows x64）**。主题色与纸张背景选择窗接入共用标题栏，窗口内容统一边距，普通浮窗补齐关闭入口。颜色及语言选择器共用 SVG 展开箭头。沿用 2.3.0 版本号，定向验收和打包命令见 [浮窗布局修订](tests/docs/VALIDATION-2.3.0.md#浮窗布局修订)。
+
+**2.3.0 续表框选、页面管理和 macOS 导入更新**。续表以共同起点和收底横线恢复缺失上边的单元格边界。页面管理支持在选中页前后插入同尺寸空白页，并统一缩放预览。macOS 更新先验证安装镜像，再退出替换应用。Office 导入支持 LibreOffice、Microsoft Office 及 Pages / Keynote。定向测试、图表和框选历史对照、平台打包命令见 [2.3.0 验收](tests/docs/VALIDATION-2.3.0.md)。
+
+**2.2.7 双面多份打印修订（Windows x64）**。macOS 送印前在同一作业文件中排齐各份，双面奇数面作业在副本之间补空白背面。打印窗口显示多份的总用纸量。沿用 2.2.7 版本号。见 [多份打印验收](tests/docs/VALIDATION-2.2.7-print-copies.md)。
+
+**2.2.7 打印批注痕迹修订（Windows x64）**。纸张设置新增批注痕迹开关，沿用 2.2.7 版本号并重新生成安装版与便携版。见 [打印批注痕迹验收](tests/docs/VALIDATION-2.2.7-print-annotations.md)。
+
+**2.2.7 打印纸张设置修订（Windows x64）**。新增灰度和倒序打印，保留版本号并重新生成安装版和便携版。验收范围见 [灰度与倒序打印验收](tests/docs/VALIDATION-2.2.7-paper-options.md)。
+
+**2.2.7 Electron 打印进程修复（Windows x64）**。修复 URF 位图读取崩溃、通用队列无效元数据，并显示具体打印错误。HP 实机长边双面试打通过，另核对五类 Windows 队列的只读路由。见 [2.2.7 打印验收](tests/docs/VALIDATION-2.2.7.md)。
+
+**2.2.6 PCLm 打印兼容修复（Windows x64）**。通过设备声明的格式选择 URF 兼容路径，保留其他队列的现有驱动，区分入队和设备报错，并检查 macOS AirPrint 过滤输出。Windows 安装版及便携版通过打印专项和包内资源验收。见 [打印兼容性验收](tests/docs/VALIDATION-2.2.6.md)。
+
+**2.2.5 整份送印与双面打印（Windows x64）**。普通和大 PDF 均按一份文档作业送入系统队列，保留内部的分批排版，Windows 与 macOS 支持长边和短边双面。Windows 安装版和便携版已打包，新增定向测试、实装驱动回读及虚拟打印通过。macOS 包待在 Mac 构建。见 [打印验收](tests/docs/VALIDATION-2.2.5.md)。
+
+**2.2.4 浮窗尺寸修订（Windows x64）**。批注编辑区和 Markdown 预览随窗口伸缩，翻译结果和 AI 工作区使用可用高度。沿用 2.2.4 版本号，重建安装版、便携版和校验清单。见 [浮窗尺寸验收](tests/docs/VALIDATION-2.2.4.md#浮窗尺寸修订)。
+
+**2.2.4 框选、算法关联和浮窗标题（Windows x64）**。修复跨栏长图注和表格单元格框选，将编号算法加入现有图表识别和正文跳转，统一浮窗标题样式。按本轮要求执行新增专项、图表与框选回归、类型检查和直接生产构建。见 [2.2.4 验收记录](tests/docs/VALIDATION-2.2.4.md)。
+
+**2.2.3 超长文件名滚动修订（Windows x64）**。Logo 旁的超长文件名在系统默认及减少动画模式下均往返滚动。沿用 2.2.3 版本号，重建安装版及便携版。见 [标题滚动修订验收](tests/docs/VALIDATION-2.2.3.md#标题滚动修订)。
+
+**2.2.3 文档滚动条与复制文件名修订（Windows x64）**。文档滚动条常驻，顶部文件名支持悬停复制。沿用 2.2.3 版本号，重建安装版、便携版及校验清单。仅运行本轮新增专项，见 [文档窗口修订验收](tests/docs/VALIDATION-2.2.3.md#文档窗口修订)。
+
+**2.2.3 文档偏好修订（Windows x64）**。缩小文档备忘标题栏，去掉缓存设置入口的副标题，并在缓存设置中加入文档偏好重置。继续使用 2.2.3 版本号，重建安装版、便携版及校验清单。仅运行本轮新增专项，见 [文档偏好修订验收](tests/docs/VALIDATION-2.2.3.md#文档偏好修订)。
+
+**2.2.3 翻译弹窗、文档备忘与缓存设置（Windows x64）**。修复翻译窗口拖动，增加按文档保存的便签与按项目清理缓存的入口。发布安装版和便携版，附包内版本、签名状态和 SHA-256 校验清单。仅执行本轮新增专项，命令和范围见 [2.2.3 验收记录](tests/docs/VALIDATION-2.2.3.md)。
+
+**2.2.2 大 PDF 单页提示修订（Windows x64）**。编辑和批注时，在画布上方显示原文档页码、单页加载原因和返回全文按钮。超限页提示叠加处理方式。继续使用 2.2.2 版本号，仅运行本轮新增源码专项、类型检查和生产构建，成品仅记录静态交付数据。见 [验收记录](tests/docs/VALIDATION-2.2.2-large-page-notice.md)。
+
+**2.2.2 大 PDF 查看工具与原位编辑修订（Windows x64）**。恢复大 PDF 的六项查看工具。在原标签页编辑和批注，翻页暂存改动，普通保存写回原路径，同时保留另存为入口。继续使用 2.2.2 版本号。仅运行本轮新增源码专项、类型检查和生产构建，成品仅记录静态交付数据。见 [验收记录](tests/docs/VALIDATION-2.2.2-large-in-place.md)。
+
+**2.2.2 大 PDF 编辑、导出及打印修订（Windows x64）**。增加连续页编辑、全文件页面管理、原始流保留的 PDF 导出和分批打印。Windows 单页超限时由独立进程里的 PDFium 渲染，支持在原页上叠加编辑。构建钩子按官方归档的 SHA-256 准备 QPDF 12.4.2。沿用 2.2.2 版本号，交付安装版、便携版和校验清单。测试范围为本轮新增源码专项，成品仅生成静态交付数据。详见 [大 PDF 操作验收](tests/docs/VALIDATION-2.2.2-large-operations.md)。
+
+**2.2.2 大 PDF、故事板和批注残影修订（Windows x64）**：大文件使用按需读取和只读故事板，缩略图可取消与重试。删除批注后从最新 PDF 快照刷新画布。沿用 2.2.2 版本号，重新生成同名安装版、便携版和校验清单。仅运行新增源码专项、类型检查和生产构建。见 [验收记录](tests/docs/VALIDATION-2.2.2-large-pdf.md)。
+
+**2.2.2 首页、边栏与批注复制修订（Windows x64）**：首页打开文档区域移除卡片背景并居中，标题、提示和按钮按主题和强调色保证可读性。四个工具模块及右侧批注列表记住展开状态，批注右键浮窗可拖选并复制正文、原因和回复。继续使用 2.2.2 版本号，重新生成安装版、便携版和校验清单。最终验收采用本轮新增源码专项、类型检查及生产构建。见 [验收记录](tests/docs/VALIDATION-2.2.2-welcome.md)。
+
+**2.2.2 搜索定位和实验室修订（Windows x64）**：PDF 当前搜索匹配增加“当前选择”提示，搜索窗遮挡匹配时会避让。实验室七个入口采用等高单标题布局。沿用 2.2.2 版本号，重建同名安装版、便携版和校验清单。只执行本轮新增专项、类型检查、直接构建和包核验。见 [搜索定位和实验室验收](tests/docs/VALIDATION-2.2.2-selection-lab.md)。
+
+**2.2.2 布局修订交付（Windows x64）**：识别书签窗口改为内容自适应，整理双栏空间与固定底栏。批注人设置、欢迎页、工具模块和搜索空态同步校正间距与控件尺寸。沿用 2.2.2 版本号和同名产物，重新生成安装版、便携版及校验清单。仅执行本轮新增布局专项、类型检查、直接生产构建和包核验。见 [布局修订验收](tests/docs/VALIDATION-2.2.2-layout.md)。
+
+**2.2.2 首轮定向交付（Windows x64）**：PDF 搜索按视口选择首个匹配，正文默认用空心框标示其他匹配。超过 500 条时保留结果总数、列表和当前高亮，由搜索窗口恢复全文框选。自由批注写入标准 PDF `Text` 批注和矢量外观，选区及实验室共用修正后的标题字形分组。批注内容与自定义回复共用 Markdown 分栏，并清理重复固定副标题。按本轮要求只执行新增专项，另做类型检查和直接生产构建。使用 `npx --no-install electron-builder --win --x64 --config.electronDist=node_modules/electron/dist --publish never` 打包。验证命令、成品启动与校验记录见 [2.2.2 验收](tests/docs/VALIDATION-2.2.2.md)。
+
+**2.1.21 插入标记基线补修（2026-11-17，当前交付，版本不变）**：按确认稿把竖线放进字符间隙，基线定位、字高约 55%，三角下缘贴近基线；不再从字框底部向下一行延伸。点击、右键、选区工具栏与自动批注共用字高/基线；预览、SVG、原生 PDF 外观保持一致，修复 RTL 小标记偏移。旧版自建标记当前文档保存/导出/打印时更新外观，支持撤销；外部 Caret 保留定位语义。沿用十语言，README、版本与 package/lock 不变。仅本轮新增 19 单元、11 项窗口与十语言检查、四份归档文件 12 组/1,713 个位置、7 个原生 PDF 标记，以及新增静态包核验。见 `tests/docs/PLAN-2.1.21-insertion.md`、`tests/docs/VALIDATION-2.1.21-insertion.md`。
+
+**2.1.21 定位稳定与 AI 报告补修（2026-11-17，此前交付，版本不变）**：搜索、书签、批注及图表定位取消平滑居中与延时重滚；可见目标（含视口边缘）不移动，视野外直接定位，保留单页/连续/虚拟化。高亮 5 秒，批注清理同步延长，动画不再缩放布局；文内卡片不滚动页面。AI 报告只呈现清晰的回复，自动批注按页列出原文/修改建议/原因，去掉内部 JSON、重复源码、提示词/完整输入与追加原 PDF。十语言新增报告标签。README 与版本未改；仅运行本轮新增专项及静态包核验，见 `tests/docs/PLAN-2.1.21-focus.md`、`tests/docs/VALIDATION-2.1.21-focus.md`。
+
+**2.1.21 Markdown 批注与浮窗位置补修（2026-11-17，此前交付，版本不变）**：Markdown 批注作者独立成行，列表标号/嵌套列表/代码/表格在内容区内显示，兼容 RTL 与单行模式。共用浮窗保存拖动位置，标签切换、隐藏恢复和重新挂载后还原并校正屏幕边界；搜索、实验室、OCR、下载、结果、批注人设置及通用弹窗共用机制。沿用十语言，README、package/lock 与版本不变。仅本轮新增专项与静态包核验；见 `tests/docs/PLAN-2.1.21-window-layout.md`、`tests/docs/VALIDATION-2.1.21-window-layout.md`。
+
+**2.1.21 浮层与图中文字补修（2026-11-17，此前交付，版本不变）**：批注右键合并正文/状态/编辑/颜色/删除，暂停重叠悬停与文内卡片；返回按钮固定在查看区顶部居中提示栈，避开临时提醒；矢量图文字按所属图表局部选择，保留正文/表格边界；插入标记与新保存 PDF 外观统一为上竖线、下三角。引导完成/跳过长期保存，迁移历史版本标记，更新后不再自动提示，保留关于手动重看。沿用十语言，README 与版本不变。新增专项与验收见 `tests/docs/PLAN-2.1.21-overlays.md`、`tests/docs/VALIDATION-2.1.21-overlays.md`。
+
+**2.1.21 状态栏补修（2026-11-16，此前交付，版本不变）**：PDF 选区文字与计数在状态栏右侧排列，页码独立持续显示；长选区文字省略以保留页码空间。保留版权/下载进度与 Markdown 统计，沿用十语言。仅新增并执行 `release-2.1.21-statusbar-ui.cjs` 的 40 组布局和 4 项状态检查，另做类型检查、直接生产构建与 `release-2.1.21-statusbar-package-check.cjs` 静态包核验。README、版本及 package/lock 未改；方案与结果见 `tests/docs/PLAN-2.1.21-statusbar.md`、`tests/docs/VALIDATION-2.1.21-statusbar.md`。
+
+**2.1.21 跨栏连续选择补修（2026-11-16，此前交付，版本不变）**：普通正文跨栏按阅读顺序连接，不再由共享图注块裁成两栏平行文字带；阅读范围保留目标栏上方的非跨栏正文块。单栏共享块限制在本栏，真实图表、单元格、跨栏公式规则保留。README、package.json 和锁文件逐字节不改；仅本轮新增 11 项单元、原件/脱密页 12 组/144 组选区、16 次实际窗口拖选，另做类型检查与直接构建。重打同名 APP/DMG/ZIP，原产物备份到 release/backups；新增包检查为 `release-2.1.21-crossflow-package-check.cjs`，验收见 `tests/docs/VALIDATION-2.1.21-crossflow.md`。
+
+**2.1.21（2026-11-16，此前交付）**：新文档脱密归档至 tests/fixtures；修复页边行号参与伪表格检测、正文 Table/Figure 引用误判标题、左栏图注吞入右栏正文导致的漏选和反向拖选卡住。全 renderer 交互蓝色统一现有主题变量，含页面选中小字/底边、焦点、加载、进度与 portal 弹窗；保留批注、警告、状态和文档内容的独立颜色。十语言 × 两种主题色 × 明暗模式；README 不改。仅本轮新增测试与静态包核验，详见 `tests/docs/PLAN-2.1.21.md`、`tests/docs/VALIDATION-2.1.21.md`。
+
+**2.1.20（2026-11-16，此前交付）**：hint 延迟 1.5 秒并缩小字号，过滤重复按钮文案和批注正文；修复小字号图注导致正常正文被误判为水印的漏字。Markdown 编辑改为可调左右分栏，原文复用复制断行整理；新增平台适配、摘要校验和断点恢复的应用内更新，关闭前处理未保存文档，macOS 安装失败回滚；资源和应用更新下载均可缩至版权位置并点击恢复。浮窗高度按实际位置计算。十语言、README 不改；仅本轮新增测试，详见 `tests/docs/PLAN-2.1.20.md` 与 `tests/docs/VALIDATION-2.1.20.md`。
+
+**2.1.19（2026-11-16，此前交付）**：修复双栏混合字体/公式选区的中段漏选及跨栏扩张；两份新输入脱密归档。共用浮窗支持四边拖动缩放，全局应用内按钮 hint 覆盖禁用控件与键盘焦点，重绘适配图标并固定页码提示半透明。README 不改；仅本轮新增单元、真实输入、UI 和包检查。计划见 `tests/docs/PLAN-2.1.19.md`，结果见 `tests/docs/VALIDATION-2.1.19.md`。
+
+
 **2.1.18 引导框定位修复（2026-11-14，当前交付）**：引导框逐帧跟随目标位置，并在 PDF 适配缩放时同步测量；替换页面后重新定位，取消框体几何过渡动画。仅运行新增 `GuidePosition.test.tsx`、`release-2.1.18-guide-position-ui.cjs`、类型检查和直接生产构建；重打同版本 macOS arm64 APP/DMG/ZIP，静态核验脚本为 `release-2.1.18-guide-position-package-check.cjs`。README 不变，验收见 `tests/docs/VALIDATION-2.1.18-guide-position.md`。
 
 **2.1.18 示例引导重做（2026-11-14，此前交付）**：重看入口移到关于；欢迎页与查看模块共用地球图标、SVG 国旗及语言原名选择器。三页可编辑练习 PDF 带正文、书签和真实批注，11 步覆盖阅读、批注、页面编辑管理、实验室、OCR/语法、写作及保存导出，配合真实操作按钮和可收起说明。十语言完整翻译，README 不变。仅执行本轮新增 `npm run test:release-2.1.18-practice`、`node tests/scripts/release-2.1.18-practice-ui.cjs`、typecheck 和直接生产构建；重建同版本 macOS arm64 APP/DMG/ZIP，静态检查使用 `node tests/scripts/release-2.1.18-practice-package-check.cjs`。方案与验收见 `tests/docs/PLAN-2.1.18-practice.md`、`tests/docs/VALIDATION-2.1.18-practice.md`。
@@ -128,7 +205,7 @@ Windows（建议在 Windows 上构建）：
 
 2.1.0 增加 Markdown 文件编辑、五种 PDF 模板、可拖动/隐藏的双栏及十语言界面。无需新增依赖。Windows 在 `build.win.fileAssociations` 注册 `.md` Editor；macOS 在 `CFBundleDocumentTypes` 与 `UTImportedTypeDeclarations` 声明 Markdown，保留现有原生 ICNS。
 
-本轮仅运行 `npm run typecheck`、`npm run test:markdown`（新增 10 项单元测试、生产构建和 Markdown UI 冒烟）及 `git diff --check`；不运行旧测试全集或一键打包脚本。新增 UI 检查源码保存/另存、真实五模板 PDF、多语言双主题四字号、拖动/关闭/恢复分栏、已有 PDF 编辑保护与关闭提示。通过后直接使用 `npx --no-install electron-builder --win --config.electronDist=node_modules/electron/dist` 生成 Windows 安装版、便携版与解包 EXE。使用 `PDFUCK_SMOKE_EXECUTABLE` 指向解包程序，重跑同一新增 UI 脚本；便携程序实际启动并检查 `.md` 参数与偏好重启恢复。保存版本、资源、签名、SHA-256 和测试范围至 `tests/docs/VALIDATION-2.1.0.md` 与 release 清单。macOS 的 `.app`/DMG/ZIP 与 LaunchServices 默认程序行为需在 macOS 原生构建验收，不能将配置检查写成实机通过。
+本轮仅运行 `npm run typecheck`、`npm run test:markdown`（新增 11 项单元测试、生产构建和 Markdown UI 冒烟）及 `git diff --check`；不运行旧测试全集或一键打包脚本。新增 UI 检查源码保存/另存、真实五模板 PDF、多语言双主题四字号、拖动/关闭/恢复分栏、已有 PDF 编辑保护与关闭提示。通过后直接使用 `npx --no-install electron-builder --win --config.electronDist=node_modules/electron/dist` 生成 Windows 安装版、便携版与解包 EXE。使用 `PDFUCK_SMOKE_EXECUTABLE` 指向解包程序，重跑同一新增 UI 脚本；便携程序实际启动并检查 `.md` 参数与偏好重启恢复。保存版本、资源、签名、SHA-256 和测试范围至 `tests/docs/VALIDATION-2.1.0.md` 与 release 清单。macOS 的 `.app`/DMG/ZIP 与 LaunchServices 默认程序行为需在 macOS 原生构建验收，不能将配置检查写成实机通过。
 
 本次用户在 Markdown 测试通过后明确要求“修改后已经做过的测试别再重复做”，因此最终图标修改只执行新增 `tests/scripts/folder-button-ui-check.cjs`，不重跑上述已通过的单元或 Markdown UI 测试，也不在成品上重复同一套检查。更新生产构建后正常打包，保留此前结果；仅补做尚未执行过的 `tests/scripts/markdown-portable-smoke.cjs` 重启持久化检查和成品版本、资源、签名、哈希核验。PDF 排版和 14 类快捷插入使用可拖动浮窗，底部操作栏固定；语法图标尺寸随界面字号变化并禁止换行。
 

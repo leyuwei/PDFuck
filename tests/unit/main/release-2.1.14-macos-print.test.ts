@@ -18,7 +18,7 @@ describe('2.1.14 macOS CUPS printing', () => {
 
   it('preserves copies, quality, media and explicit landscape orientation as argument values', () => {
     expect(buildMacosCupsPrintArguments({ ...options, pageSize: 'Letter', orientation: 'landscape', duplex: 'longEdge', copies: 4, quality: 600 }, 'printer;name', '/tmp/job.pdf'))
-      .toEqual(['-d', 'printer;name', '-n', '4', '-o', 'sides=two-sided-long-edge', '-o', 'media=na_letter_8.5x11in', '-o', 'print-quality=5', '-o', 'collate=true', '-o', 'orientation-requested=4', '/tmp/job.pdf'])
+      .toEqual(['-d', 'printer;name', '-n', '4', '-o', 'sides=two-sided-long-edge', '-o', 'media=na_letter_8.5x11in', '-o', 'print-quality=5', '-o', 'collate=true', '-o', 'multiple-document-handling=separate-documents-collated-copies', '-o', 'orientation-requested=4', '/tmp/job.pdf'])
   })
 
   it('leaves automatic orientation to the PDF page size and keeps one copy uncollated', () => {

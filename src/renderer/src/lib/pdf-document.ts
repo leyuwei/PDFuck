@@ -1,3 +1,6 @@
+import { documentInfo, recordSave, revision, updateDocumentInfo, type FontChanges } from './document-info'
+import { insertionMarkerRect, insertionMarkerShape } from './insertion-marker'
+import { pageTextBlocks } from './page-text-blocks'
 import { planAiAnnotationWrites, type ExistingAiAnnotation } from './ai-annotation-merge'
 import type { OcrLayer } from '../../../shared/ocr'
 import { multiplyMatrix } from './page-coordinates'
@@ -17,13 +20,15 @@ import { DEFAULT_ANNOTATION_COLOR, normalizeHexColor } from './annotation-style'
 import { rotatedImageBounds } from './image-geometry'
 import { DEFAULT_PAGE_NUMBER_SETTINGS, formatPageNumber, pageNumberRect, validatePageNumberTemplate } from './page-numbers'
 import { DEFAULT_WATERMARK_SETTINGS, normalizeWatermarkSettings, validateWatermarkSettings, watermarkTiles } from './watermarks'
-import type { PdfImportFile } from '../../../shared/contracts'
+import type { BlankPages, PdfImportFile } from '../../../shared/contracts'
+import { validPageArrangement } from '../../../shared/page-arrangement'
 import { normalizeAnnotationAuthor } from './annotation-author'
 import { appendPdfBookmarks, deletePdfBookmark, readPdfBookmarks, remapPdfBookmarks, renamePdfBookmark, replacePdfBookmarks } from './pdf-bookmarks'
 import { translateMessage, type TranslationKey } from '../../../shared/i18n-catalogue'
 import { writePageText } from './page-text-write'
 import type { FormFieldEdit } from './pdf-form-fields'
 import type { PageTextRenderRequest, PageTextRenderResult } from '../../../shared/contracts'
+import { version } from '../../../../package.json'
 
 const KIND_LABEL: Record<AnnotationKind, TranslationKey> = {
   highlight: "ui.highlightText", note: "ui.note", replace: "ui.replaceText", insert: "ui.insertText", delete: "ui.deleteText", underline: "ui.underlineText", ai_polish: "ui.aiPolish"
@@ -56,6 +61,44 @@ function decodeObject(document: PDFDocument, object?: PDFObject): string {
   if (resolved instanceof PDFString || resolved instanceof PDFHexString) return resolved.decodeText()
   if (resolved instanceof PDFName) return resolved.asString().replace(/^\//, '')
   return ''
+}
+
+const ANNOTATION_MARKS = PDFName.of('PDFuckMarks')
+const RICH_CONTENTS = PDFName.of('RC')
+const LEGACY_RICH_BODY = '<body xmlns="http://www.w3.org/1999/xhtml"><p>'
+
+function writeAnnotationRichContents(dict: PDFDict, content: string, marks: TextMark[]): void {
+  if (!marks.length || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/u.test(content)) {
+    dict.delete(RICH_CONTENTS)
+    return
+  }
+  const insideSurrogatePair = (offset: number) => /[\uDC00-\uDFFF]/.test(content.charAt(offset))
+  const spans = marks.map(mark => ({
+    ...mark, start: insideSurrogatePair(mark.start) ? mark.start - 1 : mark.start,
+    end: insideSurrogatePair(mark.end) ? mark.end + 1 : mark.end
+  }))
+  const body = richTextHtml(content, spans).replace(/[^\x20-\x7E]/gu, char => `&#x${char.codePointAt(0)!.toString(16)};`)
+  const xml = `<?xml version="1.0"?><body xmlns="http://www.w3.org/1999/xhtml" xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/" xfa:contentType="text/html" xfa:APIVersion="PDFuck:${version}" xfa:spec="2.4"><p>${body}</p></body>`
+  // Some readers pass RC bytes straight to XML parsers without decoding a PDF UTF-16 string first.
+  dict.set(RICH_CONTENTS, PDFHexString.of(Array.from(xml, char => char.charCodeAt(0).toString(16)).join('')))
+}
+
+function writeAnnotationText(dict: PDFDict, content: string, marks?: TextMark[]): void {
+  dict.set(PDFName.Contents, pdfString(content))
+  const normalized = normalizeMarks(content, marks)
+  if (normalized.length) dict.set(ANNOTATION_MARKS, pdfString(JSON.stringify(normalized)))
+  else dict.delete(ANNOTATION_MARKS)
+  writeAnnotationRichContents(dict, content, normalized)
+}
+
+function legacyAnnotationText(document: PDFDocument, dict: PDFDict): boolean {
+  return dict.has(ANNOTATION_MARKS) && dict.has(PDFName.of('PDFuckColor')) && dict.has(PDFName.Contents)
+    && decodeObject(document, dict.get(RICH_CONTENTS)).startsWith(LEGACY_RICH_BODY)
+}
+
+interface PreparedPdfSave {
+  data: Uint8Array
+  repairedDocument?: PDFDocument
 }
 
 function numberArray(document: PDFDocument, object?: PDFObject): number[] {
@@ -129,6 +172,12 @@ function kindFor(dict: PDFDict, document: PDFDocument): AnnotationKind | null {
   return null
 }
 
+function touchAnnotation(dict: PDFDict, now = PDFString.fromDate(new Date())) {
+  const created = PDFName.of('CreationDate'), modified = PDFName.of('M')
+  if (!dict.has(created)) dict.set(created, dict.get(modified) || now)
+  dict.set(modified, now)
+}
+
 interface AnnotationEntry { dict: PDFDict; ref?: PDFRef; index: number; page: PDFPage; pageIndex: number }
 function pdfAnnotationId(entry: AnnotationEntry): string | undefined {
   return entry.ref ? `${entry.ref.objectNumber}R${entry.ref.generationNumber || ''}` : undefined
@@ -158,6 +207,8 @@ export class PdfDocumentModel {
   private savedBytes: Uint8Array<ArrayBufferLike> = new Uint8Array()
   private undoStack: Uint8Array<ArrayBufferLike>[] = []
   private redoStack: Uint8Array<ArrayBufferLike>[] = []
+  private savedRevision = 0
+  private customModified?: Uint8Array<ArrayBufferLike>
   private externallyDirty = false
   private pageTextEditQueues = new Map<string, Promise<void>>()
   filePath?: string
@@ -168,7 +219,8 @@ export class PdfDocumentModel {
     const model = new PdfDocumentModel()
     model.document = await PDFDocument.load(data, { updateMetadata: false })
     model.currentBytes = new Uint8Array(data)
-    model.savedBytes = new Uint8Array(data)
+    model.savedBytes = model.currentBytes
+    model.savedRevision = revision(model.document)
     model.filePath = path
     model.fileName = name || path?.split(/[\\/]/).pop() || '未命名.pdf'
     return model
@@ -234,13 +286,15 @@ export class PdfDocumentModel {
     replacePdfBookmarks(this.document, [])
     await this.commit()
   }
-  async pageSubset(pageIndices: number[]): Promise<Uint8Array> {
+  async pageSubset(pageIndices: number[], keepBookmarks = false): Promise<Uint8Array> {
     const pages = [...new Set(pageIndices)]
     if (!pages.length) throw new Error('请至少选择一个页面。')
     if (pages.some((page) => page < 0 || page >= this.pageCount)) throw new Error('选择的页码超出了文档范围。')
     const subset = await PDFDocument.create()
     const copies = await subset.copyPages(this.document, pages)
     copies.forEach((page) => subset.addPage(page))
+    if (keepBookmarks) replacePdfBookmarks(subset, remapPdfBookmarks(this.bookmarks(), pages))
+    this.repairLegacyAnnotationText(subset)
     return Uint8Array.from(await subset.save({ useObjectStreams: false, addDefaultPage: false }))
   }
   getPageSize(pageIndex: number): { width: number; height: number } {
@@ -299,8 +353,10 @@ export class PdfDocumentModel {
   }
 
   private async commit(): Promise<void> {
-    const previous = Uint8Array.from(this.currentBytes)
-    const next = Uint8Array.from(await this.document.save({ useObjectStreams: false, addDefaultPage: false }))
+    // Internal byte snapshots are replaced as a unit; bytes exposed to other
+    // callers are copied by the getter.
+    const previous = this.currentBytes
+    const next = await this.document.save({ useObjectStreams: false, addDefaultPage: false })
     if (!sameBytes(previous, next)) {
       this.undoStack.push(previous)
       this.trimHistory(this.undoStack)
@@ -311,7 +367,7 @@ export class PdfDocumentModel {
   }
 
   private async restoreHistory(bytes: Uint8Array<ArrayBufferLike>): Promise<void> {
-    this.currentBytes = Uint8Array.from(bytes)
+    this.currentBytes = bytes
     this.document = await PDFDocument.load(this.currentBytes, { updateMetadata: false })
     this.dirty = this.externallyDirty || !sameBytes(this.currentBytes, this.savedBytes)
   }
@@ -319,21 +375,56 @@ export class PdfDocumentModel {
   async undo(): Promise<void> {
     const previous = this.undoStack.pop()
     if (!previous) return
-    this.redoStack.push(Uint8Array.from(this.currentBytes)); this.trimHistory(this.redoStack)
+    this.redoStack.push(this.currentBytes); this.trimHistory(this.redoStack)
     await this.restoreHistory(previous)
   }
 
   async redo(): Promise<void> {
     const next = this.redoStack.pop()
     if (!next) return
-    this.undoStack.push(Uint8Array.from(this.currentBytes)); this.trimHistory(this.undoStack)
+    this.undoStack.push(this.currentBytes); this.trimHistory(this.undoStack)
     await this.restoreHistory(next)
   }
 
-  markSaved(path: string): void {
-    this.filePath = path
-    this.fileName = path.split(/[\\/]/).pop() || this.fileName
-    this.savedBytes = Uint8Array.from(this.currentBytes)
+  hasLegacyAnnotationRichText(): boolean {
+    return this.annotationEntries().some(({dict}) => legacyAnnotationText(this.document, dict))
+  }
+
+  documentInfo() { return { ...documentInfo(this.document), bytes: this.currentBytes.byteLength } }
+
+  async updateDocumentInfo(changes: Record<string,string>, fonts?: FontChanges) {
+    const previous = this.currentBytes
+    try {
+      await updateDocumentInfo(this.document, changes, fonts)
+      await this.commit()
+      if (changes.ModDate) this.customModified = this.currentBytes
+    } catch (error) {
+      await this.restoreHistory(previous)
+      throw error
+    }
+  }
+
+  async prepareSave(editor?: string): Promise<PreparedPdfSave> {
+    const repair = this.hasLegacyAnnotationRichText()
+    if (!repair && !(editor && this.dirty)) return { data: this.bytes }
+    const repairedDocument = await PDFDocument.load(this.currentBytes, { updateMetadata: false })
+    if (repair) this.repairLegacyAnnotationText(repairedDocument)
+    if (editor) recordSave(repairedDocument, editor, this.savedRevision, this.currentBytes === this.customModified)
+    return { data: await repairedDocument.save({ useObjectStreams: false, addDefaultPage: false }), repairedDocument }
+  }
+
+  markSaved(path: string | undefined, prepared?: PreparedPdfSave): void {
+    if (prepared?.repairedDocument) {
+      this.document = prepared.repairedDocument
+      this.savedRevision = revision(this.document)
+      this.currentBytes = Uint8Array.from(prepared.data)
+    }
+    if (path) {
+      this.filePath = path
+      this.fileName = path.split(/[\\/]/).pop() || this.fileName
+    }
+    this.savedBytes = this.currentBytes
+    this.customModified = undefined
     this.externallyDirty = false
     this.dirty = false
   }
@@ -546,21 +637,23 @@ export class PdfDocumentModel {
   }
 
   /** Keep and arrange the supplied original page indices in a single undoable edit. */
-  async arrangePages(pageIndices: number[], rotations: Record<number, number> = {}): Promise<void> {
+  async arrangePages(pageIndices: number[], rotations: Record<number, number> = {}, blanks: BlankPages = {}): Promise<void> {
+    const originalCount = this.pageCount
     const rotationEntries = Object.entries(rotations).map(([page, rotation]) => [Number(page), rotation] as const)
-    if (!pageIndices.length || new Set(pageIndices).size !== pageIndices.length || pageIndices.some((page) => page < 0 || page >= this.pageCount)) throw new Error('页面排序无效。')
-    if (rotationEntries.some(([page, rotation]) => !Number.isInteger(page) || page < 0 || page >= this.pageCount || !Number.isFinite(rotation) || rotation % 90 !== 0)) throw new Error('页面旋转设置无效。')
+    if (!validPageArrangement(pageIndices, originalCount, blanks)) throw new Error('页面排序无效。')
+    if (rotationEntries.some(([page, rotation]) => !validPageArrangement([page], originalCount, blanks) || !Number.isFinite(rotation) || rotation % 90 !== 0)) throw new Error('页面旋转设置无效。')
     const rotationFor = (page: number) => ((rotations[page] || 0) % 360 + 360) % 360
     const hasRotations = pageIndices.some((page) => rotationFor(page) !== 0)
     if (!hasRotations && pageIndices.length === this.pageCount && pageIndices.every((page, index) => page === index)) return
     const bookmarks = this.bookmarks()
     const reordered = await PDFDocument.create()
-    const pages = await reordered.copyPages(this.document, pageIndices)
-    pages.forEach((page, index) => {
-      const rotation = rotationFor(pageIndices[index])
+    const pages = await reordered.copyPages(this.document, pageIndices.filter(page => page < originalCount))
+    let copied = 0
+    for (const id of pageIndices) {
+      const page = id < originalCount ? reordered.addPage(pages[copied++]) : reordered.addPage([blanks[id].width, blanks[id].height])
+      const rotation = rotationFor(id)
       if (rotation) page.setRotation(degrees((page.getRotation().angle + rotation) % 360))
-      reordered.addPage(page)
-    })
+    }
     if (bookmarks.length) replacePdfBookmarks(reordered, remapPdfBookmarks(bookmarks, pageIndices))
     this.document = reordered
     await this.commit()
@@ -872,19 +965,23 @@ export class PdfDocumentModel {
     return removed
   }
 
-  async editPageText(pageIndex: number, region: EditableTextRegion, text: string, style = region.style, preserve = true, render?: (request: PageTextRenderRequest) => Promise<PageTextRenderResult>): Promise<void> {
+  async editPageText(pageIndex: number, region: EditableTextRegion, text: string, style = region.style, preserve = true, render?: (request: PageTextRenderRequest) => Promise<PageTextRenderResult>, targetRect?: PdfRect): Promise<void> {
     if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= this.pageCount) throw new Error('ui.nativeTextStale')
     try {
       // The viewer reads saved bytes. Reload the same snapshot so subsequent
       // edits see raw streams rather than pdf-lib's in-memory operator streams.
       this.document = await PDFDocument.load(this.currentBytes, { updateMetadata: false })
       const page = this.document.getPage(pageIndex)
-      const result = await writePageText(this.document, page, pageViewportMatrix(pageGeometry(page)), region, text, style, preserve, render)
+      const result = await writePageText(this.document, page, pageViewportMatrix(pageGeometry(page)), region, text, style, preserve, render, targetRect)
       if (result.changed) await this.commit()
     } catch (error) {
       this.document = await PDFDocument.load(this.currentBytes, { updateMetadata: false })
       throw error
     }
+  }
+
+  editedPageTextBlocks(): TextObjectRecord[] {
+    return this.document.getPages().flatMap((page, pageIndex) => pageTextBlocks(page, pageGeometry(page)).map(({ record }) => ({ ...record, pageIndex })))
   }
 
   async replacePageText(pageIndex: number, rects: PdfRect[], text: string, style: TextStyle, rasterPng?: Uint8Array, replacementRect?: PdfRect, backgroundColor = '#ffffff'): Promise<string> {
@@ -931,16 +1028,24 @@ export class PdfDocumentModel {
     try { return await operation } finally { if (this.pageTextEditQueues.get(sourceKey) === settled) this.pageTextEditQueues.delete(sourceKey) }
   }
 
-  private annotationEntries(): AnnotationEntry[] {
+  private annotationEntries(document = this.document): AnnotationEntry[] {
     const entries: AnnotationEntry[] = []
-    this.document.getPages().forEach((page, pageIndex) => {
+    document.getPages().forEach((page, pageIndex) => {
       const annots = page.node.Annots()
       annots?.asArray().forEach((object, index) => {
-        const resolved = object instanceof PDFRef ? this.document.context.lookup(object) : object
+        const resolved = object instanceof PDFRef ? document.context.lookup(object) : object
         if (resolved instanceof PDFDict) entries.push({ dict: resolved, ref: object instanceof PDFRef ? object : undefined, index, page, pageIndex })
       })
     })
     return entries
+  }
+
+  private repairLegacyAnnotationText(document: PDFDocument): void {
+    for (const {dict} of this.annotationEntries(document)) {
+      if (!legacyAnnotationText(document, dict)) continue
+      const content = decodeObject(document, dict.get(PDFName.Contents))
+      writeAnnotationRichContents(dict, content, readMarks(content, decodeObject(document, dict.get(ANNOTATION_MARKS))))
+    }
   }
 
   annotations(): AnnotationRecord[] {
@@ -961,6 +1066,7 @@ export class PdfDocumentModel {
       const reply = ['handled', 'thinking', 'declined', 'custom'].includes(replyStatus) && replyContent ? { status: replyStatus, content: replyContent, ...(decodeObject(this.document, entry.dict.get(PDFName.of('PDFuckReplyAI'))) === 'true' ? { aiGenerated: true } : {}), ...(replyMarks.length ? { marks: replyMarks } : {}) } : undefined
       return [{
         id, pdfAnnotationId: pdfAnnotationId(entry), groupId, pageIndex: entry.pageIndex, kind,
+        ...(kind === 'insert' ? { insertionAligned: decodeObject(this.document, entry.dict.get(PDFName.of('PDFuckInsertionAligned'))) === 'true' || !id.startsWith('pdfuck-') || !storedColor } : {}),
         ...((decodeObject(this.document, entry.dict.get(PDFName.of('PDFuckAI'))) === 'true' || decodeObject(this.document, entry.dict.get(PDFName.of('PDFuckReplyAI'))) === 'true' || kind === 'ai_polish') ? { aiGenerated: true } : {}),
         author: decodeObject(this.document, entry.dict.get(PDFName.of('T'))) || 'PDFuck',
         content: decodeObject(this.document, entry.dict.get(PDFName.of('Contents'))),
@@ -969,7 +1075,7 @@ export class PdfDocumentModel {
         color,
         reply,
         rects: quads.length ? pdfQuadsToDisplayRects(quads, geometry) : [pdfBoundsToDisplayRect(rect, geometry)],
-        createdAt: decodeObject(this.document, entry.dict.get(PDFName.of('M')))
+        createdAt: decodeObject(this.document, entry.dict.get(PDFName.of('CreationDate'))) || decodeObject(this.document, entry.dict.get(PDFName.of('M')))
       }]
     })
   }
@@ -1089,22 +1195,24 @@ export class PdfDocumentModel {
     if (!request || typeof request !== 'object' || !Number.isInteger(request.pageIndex) || request.pageIndex < 0 || request.pageIndex >= this.pageCount || !ANNOTATION_KINDS.has(request.kind) || !Array.isArray(request.rects)) throw new Error('ui.annotationRequestInvalid')
     if (request.aiRevision !== undefined && typeof request.aiRevision !== 'boolean' || request.aiGenerated !== undefined && typeof request.aiGenerated !== 'boolean') throw new Error('ui.annotationRequestInvalid')
     if ([request.content, request.color, request.groupId, request.author, request.reason].some((value) => value !== undefined && typeof value !== 'string')) throw new Error('ui.annotationRequestInvalid')
+    if (request.point?.textHeight !== undefined && (!Number.isFinite(request.point.textHeight) || request.point.textHeight <= 0)) throw new Error('ui.annotationPositionInvalid')
     if (request.point && (!Number.isFinite(request.point.x) || !Number.isFinite(request.point.y))) throw new Error('ui.annotationPositionInvalid')
     if (request.rects.some((rect) => !rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) || rect.width <= 0 || rect.height <= 0)) throw new Error('ui.annotationAreaInvalid')
     const page = this.document.getPage(request.pageIndex)
     const geometry = pageGeometry(page)
     let normalized = request.rects.map((rect) => ({ ...rect }))
-    if (request.kind === 'note' && request.point) normalized = [{ x: request.point.x, y: request.point.y, width: 20, height: 20 }]
-    if (request.kind === 'insert' && request.point) {
-      const displayWidth = geometry.rotation % 180 ? geometry.height : geometry.width
-      const displayHeight = geometry.rotation % 180 ? geometry.width : geometry.height
-      normalized = [{ x: Math.max(0, Math.min(displayWidth - 14, request.point.x - 7)), y: Math.max(0, Math.min(displayHeight - 18, request.point.y)), width: 14, height: 18 }]
+    if (request.kind === 'note' && request.point) {
+      const width = geometry.rotation % 180 ? geometry.height : geometry.width
+      const height = geometry.rotation % 180 ? geometry.width : geometry.height
+      const size = Math.min(30, width, height)
+      normalized = [{ x: Math.max(0, Math.min(request.point.x, width - size)), y: Math.max(0, Math.min(request.point.y, height - size)), width: size, height: size }]
     }
+    if (request.kind === 'insert' && request.point) normalized = [insertionMarkerRect(request.point)]
     if (!normalized.length) throw new Error('请先选择文字或页面位置。')
     return { ...request, rects: request.rects.map((rect) => ({ ...rect })), content: request.content || '', reason: request.reason?.trim() || undefined, page, geometry, normalized }
   }
 
-  private appendAnnotation({ page, geometry, normalized, kind, content = '', color: colorValue, groupId, author, reason, marks, aiGenerated, aiRevision, rects }: PreparedAnnotation, retainedId?: string): string {
+  private appendAnnotation({ page, geometry, normalized, kind, content = '', color: colorValue, groupId, author, reason, marks, aiGenerated, aiRevision, rects }: PreparedAnnotation, retainedId?: string, createdAt?: string): string {
     const id = retainedId || `pdfuck-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const bounds = rectUnion(normalized)
     const colorHex = normalizeHexColor(colorValue, DEFAULT_ANNOTATION_COLOR[kind])
@@ -1113,11 +1221,7 @@ export class PdfDocumentModel {
     dictionary.set(PDFName.of('Type'), PDFName.of('Annot'))
     dictionary.set(PDFName.of('Subtype'), PDFName.of(subtypeFor(kind)))
     dictionary.set(PDFName.of('Rect'), this.document.context.obj(displayRectToPdfBounds(bounds, geometry)))
-    dictionary.set(PDFName.of('Contents'), pdfString(content))
-    if (marks?.length) {
-      dictionary.set(PDFName.of('PDFuckMarks'), pdfString(JSON.stringify(normalizeMarks(content, marks))))
-      dictionary.set(PDFName.of('RC'), pdfString(`<body xmlns="http://www.w3.org/1999/xhtml"><p>${richTextHtml(content, marks)}</p></body>`))
-    }
+    writeAnnotationText(dictionary, content, marks)
     dictionary.set(PDFName.of('T'), pdfString(normalizeAnnotationAuthor(author)))
     dictionary.set(PDFName.of('NM'), pdfString(id))
     if (aiGenerated) {
@@ -1127,15 +1231,21 @@ export class PdfDocumentModel {
     }
     if (groupId) dictionary.set(PDFName.of('PDFuckGroup'), pdfString(groupId))
     if (reason) dictionary.set(PDFName.of('PDFuckReason'), pdfString(reason))
-    dictionary.set(PDFName.of('M'), PDFString.fromDate(new Date()))
+    if (createdAt) dictionary.set(PDFName.of('CreationDate'), PDFString.of(createdAt))
+    touchAnnotation(dictionary)
     dictionary.set(PDFName.of('C'), this.document.context.obj(color))
     dictionary.set(PDFName.of('PDFuckColor'), pdfString(colorHex))
     dictionary.set(PDFName.of('CA'), PDFNumber.of(kind === 'highlight' ? 0.35 : 1))
     dictionary.set(PDFName.of('F'), PDFNumber.of(4))
     dictionary.set(PDFName.of('Subj'), pdfString(translateMessage('zh', KIND_LABEL[kind])))
     if (!['note', 'insert'].includes(kind)) dictionary.set(PDFName.of('QuadPoints'), this.document.context.obj(displayRectsToPdfQuads(normalized, geometry)))
-    if (kind === 'insert') dictionary.set(PDFName.of('Sy'), PDFName.of('P'))
-    if (kind === 'insert') this.setAnnotationColor(dictionary, colorHex)
+    if (kind === 'insert') { dictionary.set(PDFName.of('Sy'), PDFName.of('P')); dictionary.set(PDFName.of('PDFuckInsertionAligned'), PDFName.of('true')) }
+    if (kind === 'note') {
+      dictionary.set(PDFName.of('Name'), PDFName.of('Comment'))
+      dictionary.set(PDFName.of('F'), PDFNumber.of(20)) // Print, NoRotate.
+      dictionary.set(PDFName.of('PDFuckNoteMarker'), PDFName.of('true'))
+    }
+    if (kind === 'insert' || kind === 'note') this.setAnnotationColor(dictionary, colorHex)
     page.node.addAnnot(this.document.context.register(dictionary))
     return id
   }
@@ -1169,7 +1279,7 @@ export class PdfDocumentModel {
         indices.push(entry.index);byPage.set(entry.page,indices)
       }
       byPage.forEach((indices,page)=>indices.sort((a,b)=>b-a).forEach(index=>page.node.Annots()?.remove(index)))
-      const ids = writes.map(write=>write.unchanged?write.id!:this.appendAnnotation(this.prepareAnnotation(write.request),write.id))
+      const ids = writes.map(write=>write.unchanged?write.id!:this.appendAnnotation(this.prepareAnnotation(write.request),write.id,write.id ? records.find(r=>r.id===write.id)?.createdAt : undefined))
       if (changed.length) await this.commit()
       return ids
     } catch (error) {
@@ -1179,6 +1289,25 @@ export class PdfDocumentModel {
     }
   }
 
+  async alignInsertionMarkers(layouts: Array<{ id: string; rect: PdfRect }>): Promise<boolean> {
+    const legacy = new Map(this.annotations().filter(annotation => annotation.kind === 'insert' && annotation.insertionAligned === false).map(annotation => [annotation.id, annotation]))
+    const updates = layouts.filter(layout => legacy.has(layout.id))
+    if (!updates.length) return false
+    if (updates.some(({ rect }) => !rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) || rect.width <= 0 || rect.height <= 0)) throw new Error('ui.annotationAreaInvalid')
+    const candidate = await PdfDocumentModel.load(this.bytes)
+    for (const { id, rect } of updates) {
+      const { dict, page } = candidate.findAnnotation(id)
+      dict.set(PDFName.of('Rect'), candidate.document.context.obj(displayRectToPdfBounds(rect, pageGeometry(page))))
+      dict.set(PDFName.of('PDFuckInsertionAligned'), PDFName.of('true'))
+      candidate.setAnnotationColor(dict, legacy.get(id)!.color)
+    }
+    const next = Uint8Array.from(await candidate.document.save({ useObjectStreams: false, addDefaultPage: false }))
+    this.undoStack.push(this.bytes); this.trimHistory(this.undoStack); this.redoStack = []
+    this.document = candidate.document; this.currentBytes = next
+    this.dirty = this.externallyDirty || !sameBytes(next, this.savedBytes)
+    return true
+  }
+
   async addAnnotation(pageIndex: number, kind: AnnotationKind, rects: PdfRect[], content = '', point?: PdfPoint, colorValue?: string, groupId?: string, author?: string, reason?: string, marks?: TextMark[], aiGenerated = false): Promise<string> {
     const [id] = await this.addAnnotations([{ pageIndex, kind, rects, content, point, color: colorValue, groupId, author, reason, marks, aiGenerated }])
     return id
@@ -1186,10 +1315,9 @@ export class PdfDocumentModel {
 
   async updateAnnotation(id: string, content: string): Promise<void> {
     const dict = this.findAnnotation(id).dict
-    dict.set(PDFName.of('Contents'), pdfString(content))
+    writeAnnotationText(dict, content)
     dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true'))
-    dict.delete(PDFName.of('PDFuckMarks')); dict.delete(PDFName.of('RC'))
-    dict.set(PDFName.of('M'), PDFString.fromDate(new Date()))
+    touchAnnotation(dict)
     await this.commit()
   }
 
@@ -1197,14 +1325,28 @@ export class PdfDocumentModel {
     const normalized = normalizeHexColor(color, '#173f7a')
     dict.set(PDFName.of('C'), this.document.context.obj(hexColor(normalized)))
     dict.set(PDFName.of('PDFuckColor'), pdfString(normalized))
-    if (kindFor(dict, this.document) === 'insert') {
+    const kind = kindFor(dict, this.document)
+    if (kind === 'note' && decodeObject(this.document, dict.get(PDFName.of('PDFuckNoteMarker'))) === 'true') {
+      // The normal appearance is a vector Form XObject in a standard Text annotation.
+      const paint = (base: number[], amount: number) => hexColor(normalized).map((value, index) => (base[index] * (1 - amount) + value * amount).toFixed(4)).join(' ')
+      const contents = [
+        'q 1 0 0 -1 0 24 cm 1 J 1 j 1.8 w',
+        `${paint([1, 1, 1], .2)} rg ${paint(hexColor('#172033'), .45)} RG`,
+        '7 4 m 17 4 l 19.2 4 21 5.8 21 8 c 21 14 l 21 16.2 19.2 18 17 18 c 11 18 l 6.5 21 l 6.5 18 l 4.5 18 3 16.2 3 14 c 3 8 l 3 5.8 4.8 4 7 4 c h B',
+        '.094 .192 .435 RG 2.6 w 8.5 9.5 m 8.51 9.5 l 15.5 9.5 m 15.51 9.5 l S',
+        '1 .824 .29 rg .659 .416 .031 RG .9 w 8.5 13 m 10.3 11.6 13.7 11.6 15.5 13 c 13.7 15 10.3 15 8.5 13 c h B Q'
+      ].join('\n')
+      const stream = this.document.context.flateStream(contents, { Type: 'XObject', Subtype: 'Form', FormType: 1, BBox: [0, 0, 24, 24], Resources: {} })
+      dict.set(PDFName.of('AP'), this.document.context.obj({ N: this.document.context.register(stream) }))
+    } else if (kind === 'insert') {
       const rect = numberArray(this.document, dict.get(PDFName.of('Rect')))
-      const width = Math.max(8, Math.abs((rect[2] || 18) - (rect[0] || 0))), height = Math.max(8, Math.abs((rect[3] || 22) - (rect[1] || 0)))
-      const [red, green, blue] = hexColor(normalized), center = width / 2, wing = Math.min(5, width * .34), base = Math.min(6, height * .34)
-      const contents = `q ${red} ${green} ${blue} RG ${red} ${green} ${blue} rg 2.4 w 1 J ${center} 1 m ${center} ${height - base} l S ${center - wing} ${height - base} m ${center} ${height} l ${center + wing} ${height - base} l h f Q`
+      const width = Math.max(1, Math.abs((rect[2] ?? 14) - (rect[0] ?? 0))), height = Math.max(1, Math.abs((rect[3] ?? 18) - (rect[1] ?? 0)))
+      const [red, green, blue] = hexColor(normalized), center = width / 2
+      const { triangle, stroke } = insertionMarkerShape(width, height)
+      const contents = `q ${red} ${green} ${blue} RG ${red} ${green} ${blue} rg ${stroke} w 1 J ${center} ${triangle} m ${center} ${height - stroke / 2} l S 0 0 m ${center} ${triangle} l ${width} 0 l h f Q`
       const stream = this.document.context.flateStream(contents, { Type: 'XObject', Subtype: 'Form', FormType: 1, BBox: [0, 0, width, height], Resources: {} })
       dict.set(PDFName.of('AP'), this.document.context.obj({ N: this.document.context.register(stream) }))
-    } else dict.delete(PDFName.of('AP'))
+    } else if (kind !== 'note') dict.delete(PDFName.of('AP'))
   }
 
   private setAnnotationReply(dict: PDFDict, reply?: AnnotationReply): void {
@@ -1223,7 +1365,7 @@ export class PdfDocumentModel {
 
   async updateAnnotationColor(id: string, color: string): Promise<void> {
     const dict = this.findAnnotation(id).dict
-    this.setAnnotationColor(dict, color); dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true')); dict.set(PDFName.of('M'), PDFString.fromDate(new Date()))
+    this.setAnnotationColor(dict, color); dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true')); touchAnnotation(dict)
     await this.commit()
   }
 
@@ -1236,7 +1378,7 @@ export class PdfDocumentModel {
     const modifiedAt = PDFString.fromDate(new Date())
     for (const candidate of entries) {
       this.setAnnotationReply(candidate.dict, reply)
-      candidate.dict.set(PDFName.of('M'), modifiedAt)
+      touchAnnotation(candidate.dict, modifiedAt)
     }
     await this.commit()
   }
@@ -1247,11 +1389,9 @@ export class PdfDocumentModel {
     const entries = groupId ? this.annotationEntries().filter((candidate) => decodeObject(this.document, candidate.dict.get(PDFName.of('PDFuckGroup'))) === groupId) : [entry]
     for (const { dict } of entries) {
       dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true'))
-      dict.set(PDFName.of('Contents'), pdfString(content))
-      dict.set(PDFName.of('PDFuckMarks'), pdfString(JSON.stringify(normalizeMarks(content, marks))))
-      dict.set(PDFName.of('RC'), pdfString(`<body xmlns="http://www.w3.org/1999/xhtml"><p>${richTextHtml(content, marks)}</p></body>`))
+      writeAnnotationText(dict, content, marks)
       this.setAnnotationColor(dict, color); this.setAnnotationReply(dict, reply)
-      dict.set(PDFName.of('M'), PDFString.fromDate(new Date()))
+      touchAnnotation(dict)
     }
     await this.commit()
   }
@@ -1272,30 +1412,41 @@ export class PdfDocumentModel {
       dict.set(PDFName.of('QuadPoints'), this.document.context.obj(displayRectsToPdfQuads(shifted, geometry)))
     }
     dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true'))
+    touchAnnotation(dict)
     await this.commit()
   }
 
   async deleteAnnotation(id: string): Promise<boolean> {
-    // Deletion is intentionally idempotent. UI events can arrive twice before
-    // React has removed the row (for example, a very fast double click), and a
-    // stale delete must never turn into a native error/focus interruption.
-    const entry = this.findAnnotationOptional(id)
-    if (!entry) return false
-    const groupId = decodeObject(this.document, entry.dict.get(PDFName.of('PDFuckGroup')))
-    const matches = groupId
-      ? this.annotationEntries().filter((candidate) => decodeObject(this.document, candidate.dict.get(PDFName.of('PDFuckGroup'))) === groupId)
-      : [entry]
-    const byPage = new Map<PDFPage, number[]>()
-    matches.forEach((candidate) => {
-      const indexes = byPage.get(candidate.page) || []
-      indexes.push(candidate.index)
-      byPage.set(candidate.page, indexes)
-    })
-    byPage.forEach((indexes, page) => {
-      indexes.sort((left, right) => right - left).forEach((index) => page.node.Annots()?.remove(index))
-    })
-    await this.commit()
-    return true
+    return (await this.deleteAnnotations([id])) > 0
+  }
+
+  async deleteAnnotations(ids: string[]): Promise<number> {
+    const requested = new Set(ids)
+    if (!requested.size) return 0
+    const selectedEntries = new Set<AnnotationEntry>()
+    const selectedGroups = new Set<string>()
+    const groups = new Map<AnnotationEntry, string>()
+    for (const entry of this.annotationEntries()) {
+      if (!kindFor(entry.dict, this.document)) continue
+      const id = decodeObject(this.document, entry.dict.get(PDFName.of('NM'))) || `${entry.pageIndex}:${entry.ref?.toString() || entry.index}`
+      const group = decodeObject(this.document, entry.dict.get(PDFName.of('PDFuckGroup')))
+      groups.set(entry, group)
+      if (!requested.has(id)) continue
+      if (group) selectedGroups.add(group)
+      else selectedEntries.add(entry)
+    }
+    const count = selectedEntries.size + selectedGroups.size
+    if (!count) return 0
+
+    const entries = [...groups].filter(([entry, group]) => selectedEntries.has(entry) || selectedGroups.has(group)).reverse()
+    for (const [entry] of entries) entry.page.node.Annots()?.remove(entry.index)
+    try {
+      await this.commit()
+    } catch (error) {
+      for (const [entry] of entries.reverse()) entry.page.node.Annots()?.insert(entry.index, entry.ref ?? entry.dict)
+      throw error
+    }
+    return count
   }
 }
 

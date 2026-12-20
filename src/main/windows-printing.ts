@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { PrinterDescriptor, PrintPdfOptions } from '../shared/contracts'
+import type { PrinterDescriptor, PrintPdfOptions, PrintPaperPreset } from '../shared/contracts'
+import { customPaperMicrons } from './print-settings'
 
 const NATIVE_MODULE = 'windows-pdf-printer-native'
 const PDFIUM_MODULE = 'windows-pdf-printer-native/lib/adapters/windows/api/pdfium.api.js'
@@ -18,7 +19,6 @@ interface NativePrinterInfo {
 interface NativePrinterCapabilities { supportsDuplex: boolean }
 
 interface NativePrinterInstance {
-  print(path: string, options: NativePrintJobOptions): Promise<void>
   setCacheEnabled(enabled: boolean): void
 }
 
@@ -39,19 +39,24 @@ export interface NativePrintJobOptions {
   copies: number
   collate: boolean
   paperSize: number
+  paperDimensions?: { width: number; height: number }
   duplex: number
   orientation: number
   quality: number
+  grayscale?: boolean
 }
 
-const PAPER_AREA_INCHES: Record<PrintPdfOptions['pageSize'], number> = {
+const PAPER_AREA_INCHES: Record<PrintPaperPreset, number> = {
   A3: 11.69 * 16.54, A4: 8.27 * 11.69, A5: 5.83 * 8.27, Letter: 8.5 * 11, Legal: 8.5 * 14, Tabloid: 11 * 17
 }
 const MAX_NATIVE_BITMAP_BYTES = 64 * 1024 * 1024
 
 /** Bound the one-page BGRA bitmap allocated by PDFium on memory-constrained PCs. */
-export function boundedNativePrintQuality(options: Pick<PrintPdfOptions, 'pageSize' | 'quality'>): number {
-  const maxDpi = Math.floor(Math.sqrt(MAX_NATIVE_BITMAP_BYTES / (4 * PAPER_AREA_INCHES[options.pageSize])))
+export function boundedNativePrintQuality(options: Pick<PrintPdfOptions, 'pageSize' | 'customPaper' | 'quality'>): number {
+  const area = options.pageSize === 'custom'
+    ? options.customPaper!.width * options.customPaper!.height / (25.4 * 25.4)
+    : PAPER_AREA_INCHES[options.pageSize]
+  const maxDpi = Math.floor(Math.sqrt(MAX_NATIVE_BITMAP_BYTES / (4 * area)))
   return Math.min(options.quality, maxDpi)
 }
 
@@ -122,7 +127,7 @@ export async function listWindowsPrinters(): Promise<PrinterDescriptor[]> {
 
 /** Windows DEVMODE constants: paper, duplex and orientation are per-job. */
 export function buildNativePrintJobOptions(options: PrintPdfOptions): NativePrintJobOptions {
-  const paperSize = { Letter: 1, Tabloid: 3, Legal: 5, A3: 8, A4: 9, A5: 11 }[options.pageSize]
+  const paperSize = options.pageSize === 'custom' ? 0 : { Letter: 1, Tabloid: 3, Legal: 5, A3: 8, A4: 9, A5: 11 }[options.pageSize]
   // Win32 defines DMDUP_VERTICAL (2) as long-edge binding and
   // DMDUP_HORIZONTAL (3) as short-edge binding. Keep the UI's physical edge
   // meaning intact instead of interpreting these constants as page direction.
@@ -131,36 +136,14 @@ export function buildNativePrintJobOptions(options: PrintPdfOptions): NativePrin
     copies: options.copies,
     collate: options.copies > 1,
     paperSize,
+    ...(options.pageSize === 'custom' ? { paperDimensions: customPaperMicrons(options.customPaper!) } : {}),
     duplex,
     // Automatic jobs are normalized to portrait media by the renderer while
     // retaining each sheet's optimal visible orientation.
     orientation: options.orientation === 'landscape' ? 2 : 1,
-    quality: boundedNativePrintQuality(options)
+    quality: boundedNativePrintQuality(options),
+    ...(options.grayscale ? { grayscale: true } : {})
   }
-}
-
-/**
- * The native module repeats pages inside one GDI document. Keep hardware-duplex
- * copies in separate jobs so an odd-page document cannot pair two copies on one sheet.
- */
-export function buildNativePrintJobs(options: PrintPdfOptions): NativePrintJobOptions[] {
-  const job = buildNativePrintJobOptions(options)
-  if (options.duplex === 'simplex' || options.copies === 1) return [job]
-  return Array.from({ length: options.copies }, () => ({ ...job, copies: 1, collate: false }))
-}
-
-export async function printPdfWithWindowsDriver(
-  pdfPath: string,
-  printerName: string,
-  options: PrintPdfOptions,
-  paths: NativePrintingPaths
-): Promise<void> {
-  const native = await loadNativeModule()
-  await preparePdfium(paths)
-  const printer = new native.PDFPrinter(printerName)
-  // A long document should retain only the current raster page at the selected DPI.
-  printer.setCacheEnabled(false)
-  for (const job of buildNativePrintJobs(options)) await printer.print(pdfPath, job)
 }
 
 /** Package smoke test: load DLLs and bind a real device without creating a print job. */

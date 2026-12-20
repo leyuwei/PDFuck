@@ -1,3 +1,4 @@
+import type { AppUpdateState } from './app-update'
 import type { FeatureResourceRequest, ResourceAction, ResourceDownloadState, ResourceProxy } from './resources'
 import type { GrammarRequest, GrammarResponse } from './grammar'
 import type { OcrPageRequest, OcrPageResult } from './ocr'
@@ -12,11 +13,45 @@ export interface PageTextRenderRequest {
   bold: boolean; italic: boolean; align: 'left' | 'center' | 'right'; leading: number; baseline: number
   spacing: number; wordSpacing: number; scale: number; firstIndent: number
   justified?: boolean
+  preserveLineBreaks?: boolean
   bottom?: number
   kerning?: Record<string, number>
   source?: { name: string; loadedName: string; postscriptName?: string; program: Uint8Array; unicode: Record<number, string>; fontChars: Record<number, number>; widths: Record<number, number>; matrix: number }
 }
 export interface PageTextRenderResult { pdf: Uint8Array; width: number; height: number; fallbackUsed: boolean }
+
+export interface PdfRangeSource { id: string; length: number }
+export const LARGE_PDF_THRESHOLD = 128 * 1024 * 1024
+export const PDF_RANGE_CHUNK_SIZE = 64 * 1024
+export const PDF_RANGE_IPC_BYTES = 1024 * 1024
+export const PDF_RANGE_REQUEST_BYTES = 128 * 1024 * 1024
+export const PDF_EDIT_SLICE_MAX_BYTES = 96 * 1024 * 1024
+export interface LargePdfEdit { page: number; overlay: boolean }
+export interface LargePdfBookmark {
+  title: string
+  pageIndex?: number
+  left?: number
+  top?: number
+  url?: string
+  color?: string
+  bold?: boolean
+  italic?: boolean
+  open?: boolean
+  children?: LargePdfBookmark[]
+}
+export type BlankPages = Record<number, { width: number; height: number }>
+export interface PageArrangement {
+  pages?: number[]
+  rotations?: Record<number, number>
+  blanks?: BlankPages
+}
+export interface LargePdfOutput extends PageArrangement {
+  splitAt?: number[]
+  sourceName?: string
+  sourceId: string
+  format?: 'pdf' | 'eps'
+  separate?: boolean
+}
 
 export interface OpenedPdf {
   markdown?: string
@@ -26,6 +61,7 @@ export interface OpenedPdf {
   name: string
   data: Uint8Array
   credentialKey: string
+  rangeSource?: PdfRangeSource
 }
 
 export interface PdfPasswordUpdate {
@@ -69,7 +105,14 @@ export interface PdfSecurityInfo {
   changedAfterSigning?: boolean
 }
 
+export interface PdfProtection {
+  action: 'protect' | 'remove'
+  password: string
+}
+
 export interface SavePdfRequest {
+  protection?: PdfProtection
+  copyOnly?: boolean
   data: Uint8Array
   currentPath?: string
   saveAs?: boolean
@@ -99,12 +142,15 @@ export type SavePdfResult =
   | { status: 'canceled' }
   | { status: 'save-as-required'; target: string }
 
-export interface PrintPdfRequest {
-  data: Uint8Array
+export interface PrintJobSettings {
   name: string
   /** Exact operating-system printer name returned by listPrinters(). */
   printerName: string
   options: PrintPdfOptions
+}
+
+export interface PrintPdfRequest extends PrintJobSettings {
+  data: Uint8Array
 }
 
 /** Safe renderer-facing subset of Electron's platform-dependent printer data. */
@@ -119,11 +165,25 @@ export interface PrinterDescriptor {
   supportsDuplex: boolean | null
 }
 
+export type PrintPaperPreset = 'A4' | 'A3' | 'A5' | 'Letter' | 'Legal' | 'Tabloid'
+export type PrintScaleMode = 'fit' | 'width' | 'height' | 'fill'
+export interface PrintMargins { top: number; right: number; bottom: number; left: number }
+
 export interface PrintPdfOptions {
-  pageSize: 'A4' | 'A3' | 'A5' | 'Letter' | 'Legal' | 'Tabloid'
+  pageSize: PrintPaperPreset | 'custom'
+  /** Physical dimensions and margins in millimetres. */
+  customPaper?: { width: number; height: number }
+  margins?: PrintMargins
+  scaleMode?: PrintScaleMode
+  /** Physical position in a row-major 3 × 3 grid. */
+  anchor?: number
+  smartSplit?: boolean
   /** Auto resolves the orientation independently for every imposed sheet. */
   orientation: 'auto' | 'portrait' | 'landscape'
   duplex: 'simplex' | 'longEdge' | 'shortEdge'
+  grayscale?: boolean
+  reverseOrder?: boolean
+  printAnnotations?: boolean
   copies: number
   /** PDF rasterization resolution sent to the printer backend. */
   quality: 150 | 300 | 600
@@ -142,7 +202,7 @@ export interface LabReportRequest {
   name: string
   html: string
   markdown: string
-  sourceText: string
+  sourceText?: string
   fontSizes: { small: number; body: number; title: number }
   sourcePdf?: Uint8Array
 }
@@ -153,6 +213,7 @@ export interface ExportPage {
 }
 
 export interface ExportRequest {
+  split?: boolean
   format: ExportFormat
   /** For EPS, each page contains a single-page PDF for vector conversion in the main process. */
   pages: ExportPage[]
@@ -187,6 +248,7 @@ export interface DocumentTabsSnapshot {
  * selection state is intentionally not carried over.
  */
 export interface DetachedPdfDocument {
+  rangePdf?: boolean
   markdown?: MarkdownDocument
   pdfDirty?: boolean
   pdfPath?: string
@@ -211,6 +273,7 @@ export interface DetachedWindowPosition {
 }
 
 export interface UpdateCheckResult {
+  canDownload?: boolean
   status: 'available' | 'current' | 'skipped' | 'unavailable'
   currentVersion: string
   latestVersion?: string
@@ -235,7 +298,24 @@ export interface AiResponse {
   body: string
 }
 
+export interface MemorySnapshot {
+  usedBytes: number
+  totalBytes: number
+  availableBytes: number
+}
+
 export interface DesktopApi {
+  memorySnapshot(): Promise<MemorySnapshot>
+  releaseInactiveMemory(): void
+  updateState():Promise<AppUpdateState|undefined>
+  cacheInventory(): Promise<import('./cache').CacheEntry[]>
+  removeCachedItems(ids: string[]): Promise<import('./cache').CacheRemoval>
+  onUpdateState(callback:(state:AppUpdateState|undefined)=>void):()=>void
+  downloadUpdate():Promise<void>
+  updateAction(action:import('./resources').ResourceAction):Promise<void>
+  installUpdate():Promise<void>
+  openUpdateFolder():Promise<void>
+  cancelUpdateInstall():void
   ensureFeatureResources(request:FeatureResourceRequest):Promise<boolean>
   resourceState():Promise<ResourceDownloadState|undefined>
   onResourceState(callback:(state:ResourceDownloadState|undefined)=>void):()=>void
@@ -252,6 +332,18 @@ export interface DesktopApi {
   recognizeOcrPage(request: OcrPageRequest, onProgress: (value: number) => void): Promise<OcrPageResult>
   cancelOcr(jobId: string): void
   readPdf(path: string): Promise<OpenedPdf>
+  readPdfRange(id: string, begin: number, end: number): Promise<Uint8Array>
+  releasePdfRange(id: string): Promise<void>
+  readLargePdfPages(id: string, pages: number[]): Promise<Uint8Array>
+  beginLargePdfEdit(id: string, page: number, overlaySize?: { width: number; height: number }): Promise<{ data: Uint8Array; edit: LargePdfEdit }>
+  stageLargePdfPage(id: string, page: number, overlay: boolean, data: Uint8Array): Promise<void>
+  previewLargePdf(id: string, change?: PageArrangement & { bookmarks?: LargePdfBookmark[] }): Promise<PdfRangeSource>
+  commitLargePdf(id: string, original: string, saveAs: boolean): Promise<({ status: 'saved'; source: PdfRangeSource } & Pick<OpenedPdf, 'path' | 'name'>) | { status: 'canceled' } | { status: 'save-as-required'; target: string }>
+  renderLargePdfPage(id: string, page: number, width: number, height: number): Promise<Uint8Array>
+  writeLargePdf(request: LargePdfOutput): Promise<string[] | null>
+  beginLargeRasterExport(id: string, format: RasterExportFormat, pages: number[]): Promise<string | null>
+  writeLargeRasterPage(id: string, page: ExportPage): Promise<string>
+  closeLargeRasterExport(id: string): Promise<void>
   getPdfPassword(credentialKey: string): Promise<string | undefined>
   openPdfFolder(path: string): Promise<void>
   updatePdfPassword(request: PdfPasswordUpdate): Promise<boolean>
@@ -263,6 +355,10 @@ export interface DesktopApi {
   listPrinters(): Promise<PrinterDescriptor[]>
   openPrinterSettings(printerName: string): Promise<void>
   printPdf(request: PrintPdfRequest): Promise<PrintPdfResult>
+  beginPrintJob(settings: PrintJobSettings): Promise<string>
+  appendPrintChunk(id: string, data: Uint8Array): Promise<void>
+  submitPrintJob(id: string): Promise<PrintPdfResult>
+  cancelPrintJob(id: string): Promise<void>
   exportLabReport(request: LabReportRequest): Promise<string | null>
   exportPages(request: ExportRequest): Promise<string[] | null>
   copyText(text: string): Promise<void>
@@ -282,12 +378,14 @@ export interface DesktopApi {
   recentPdfs(): Promise<RecentPdf[]>
   clearRecentPdfs(): Promise<void>
   getReadingPosition(path: string): Promise<ReadingPosition | null>
-  setReadingPosition(path: string, position: ReadingPosition): Promise<void>
-  flushReadingPosition(path: string, position: ReadingPosition): void
+  setReadingPosition(path: string, position: ReadingPosition, observedAt?: number): Promise<void>
+  flushReadingPosition(path: string, position: ReadingPosition, observedAt?: number): void
+  resetReadingPositions(): Promise<void>
   updateWindowDocument(state: WindowDocumentState): void
   setInterfaceLanguage(language: InterfaceLanguage): void
   windowMinimize(): void
   windowToggleMaximize(): void
+  titlebarContainsCursor(bounds: { x: number; y: number; width: number; height: number }): Promise<boolean>
   windowClose(): void
   windowIsMaximized(): Promise<boolean>
   onWindowMaximized(callback: (maximized: boolean) => void): () => void

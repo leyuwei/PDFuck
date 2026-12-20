@@ -10,6 +10,8 @@ export interface PdfBookmark {
   pageIndex?: number
   /** Normalized vertical destination within pageIndex (0 = top, 1 = bottom). */
   position?: number
+  /** Normalized horizontal destination on the displayed page. */
+  horizontalPosition?: number
   /** External URI action attached to the outline item. */
   url?: string
   open: boolean
@@ -23,7 +25,7 @@ export type AnnotationKind = 'highlight' | 'note' | 'replace' | 'insert' | 'dele
 export type AnnotationReplyStatus = 'handled' | 'thinking' | 'declined' | 'custom'
 
 export interface PdfRect { x: number; y: number; width: number; height: number }
-export interface PdfPoint { x: number; y: number }
+export interface PdfPoint { x: number; y: number; textHeight?: number }
 
 export interface TextSelection {
   text: string
@@ -35,6 +37,7 @@ export interface TextSelection {
 export interface AnnotationRecord {
   id: string
   pdfAnnotationId?: string
+  insertionAligned?: boolean
   /** Shared identifier for visual segments of one cross-page annotation. */
   groupId?: string
   pageIndex: number
@@ -76,6 +79,7 @@ export interface TextStyle {
 
 export interface EditableTextRegion {
   id: string
+  savedBlock?: boolean
   text: string
   rect: PdfRect
   sourceRects: PdfRect[]
@@ -124,12 +128,15 @@ export interface PageTextEdit {
   style: TextStyle
   backgroundColor: string
   preserveSourceAppearance?: boolean
+  targetRect?: PdfRect
 }
 
 export interface TextObjectRecord {
   id: string
   pdfAnnotationId?: string
+  insertionAligned?: boolean
   pageIndex: number
+  pageTextBlock?: boolean
   rect: PdfRect
   text: string
   style: TextStyle
@@ -171,6 +178,7 @@ export interface PageNumberSettings {
 export interface PageNumberRecord {
   id: string
   pdfAnnotationId?: string
+  insertionAligned?: boolean
   pageIndex: number
   text: string
   rect: PdfRect
@@ -192,6 +200,7 @@ export interface WatermarkSettings {
 export interface WatermarkRecord {
   id: string
   pdfAnnotationId?: string
+  insertionAligned?: boolean
   pageIndex: number
   settings: WatermarkSettings
 }
@@ -218,6 +227,7 @@ export interface ImageDraft {
 export interface ImageObjectRecord {
   id: string
   pdfAnnotationId?: string
+  insertionAligned?: boolean
   pageIndex: number
   name: string
   data: Uint8Array

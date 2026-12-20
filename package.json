@@ -1,6 +1,6 @@
 {
   "name": "pdfuck",
-  "version": "2.1.18",
+  "version": "2.3.3",
   "description": "支持 PDF、Markdown 与 TXT 的跨平台写作、阅读、编辑、批注与 AI 文档工具",
   "main": "out/main/index.js",
   "author": "github@leyuwei",
@@ -128,6 +128,7 @@
     "remark-gfm": "4.0.1"
   },
   "devDependencies": {
+    "@pdf-lib/fontkit": "1.1.1",
     "@playwright/test": "1.62.1",
     "@tesseract.js-data/ara": "1.0.0",
     "@tesseract.js-data/chi_sim": "1.0.0",
@@ -148,10 +149,10 @@
     "electron-builder": "26.15.3",
     "electron-vite": "5.0.0",
     "jsdom": "^26.0.0",
+    "tesseract.js": "7.0.0",
     "typescript": "^5.9.0",
     "vite": "7.3.6",
-    "vitest": "4.1.10",
-    "tesseract.js": "7.0.0"
+    "vitest": "4.1.10"
   },
   "build": {
     "appId": "cn.pdfuck.app",
@@ -165,11 +166,16 @@
       "package.json"
     ],
     "asar": true,
+    "beforePack": "scripts/prepare-qpdf.cjs",
     "artifactBuildCompleted": "scripts/macos-installer-icon.cjs",
     "asarUnpack": [
       "node_modules/koffi/**/*",
       "node_modules/{pdf-lib,@pdf-lib,pako,tslib}/**/*",
-      "out/main/ocr-worker.js"
+      "out/main/ocr-worker.js",
+      "out/main/pdfium-render-worker.js",
+      "out/main/windows-print-worker.js",
+      "out/main/chunks/**",
+      "node_modules/windows-pdf-printer-native/bin/pdfium.dll"
     ],
     "win": {
       "target": [
@@ -242,8 +248,10 @@
       ],
       "category": "public.app-category.productivity",
       "icon": "resources/icon.icns",
+      "entitlements": "resources/entitlements.mac.plist",
       "artifactName": "PDFuck-${version}-macOS.${ext}",
       "extendInfo": {
+        "NSAppleEventsUsageDescription": "PDFuck uses your installed office app to convert Word or PowerPoint files to PDF. PDFuck 使用已安装的办公应用将 Word 或 PowerPoint 文件转换为 PDF。",
         "CFBundleDocumentTypes": [
           {
             "CFBundleTypeName": "PDF Document",
@@ -330,6 +338,10 @@
       ]
     },
     "extraResources": [
+      {
+        "from": "resources/qpdf",
+        "to": "qpdf"
+      },
       {
         "from": "resources/feature-notices",
         "to": "resource-notices"

@@ -1,0 +1,70 @@
+.document-memo, .cache-settings {
+  --utility-surface: #fff;
+  --utility-muted: #526078;
+  --utility-border: #dce3ef;
+  --utility-ink: #233047;
+}
+.theme-dark :is(.document-memo, .cache-settings) {
+  --utility-surface: #1d293b;
+  --utility-muted: #b6c3d7;
+  --utility-border: #45546c;
+  --utility-ink: #eef3fc;
+}
+.document-memo {
+  position: fixed;
+  inset: auto 16px 36px auto;
+  z-index: 101;
+  width: min(320px, calc(100vw - 16px));
+  height: 220px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--utility-border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--utility-surface);
+  color: var(--utility-ink);
+  box-shadow: 0 10px 30px #0f172a44;
+  -webkit-app-region: no-drag;
+}
+.document-memo[style*="left"] { right: auto; bottom: auto; }
+.app-shell:has(> .modal-backdrop, > .lab-modal-backdrop) > .document-memo { z-index: 90; }
+.document-memo textarea {
+  flex: 1;
+  min-height: 0;
+  margin: 6px 8px 10px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--ui-font-body);
+  line-height: 1.5;
+  resize: none;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.document-memo textarea::placeholder { color: var(--utility-muted); }
+.document-memo textarea:focus-visible { outline: 1px solid var(--theme-accent); }
+.tool-panel-action.document-memo-launch[data-window-state="open"] { border-color: var(--theme-accent); }
+.modal.cache-settings.scroll-window { width: min(640px, calc(100vw - 28px)); max-height: var(--floating-max-height, calc(100dvh - 132px)); padding: 0; color: var(--utility-ink); background: var(--utility-surface); }
+.modal.cache-settings > .window-scroll-body { padding: 0 16px 14px; }
+.cache-summary { display: grid; gap: 6px; padding: 0 0 4px; color: var(--utility-muted); }
+.cache-summary p { margin: 0; }
+.cache-summary strong { color: var(--utility-ink); }
+.app-shell .cache-settings .cache-group h3 { margin: 15px 0 5px; font-size: var(--ui-font-body); }
+.cache-document-preferences { padding: 2px 0 12px; border-bottom: 1px solid var(--utility-border); }
+.cache-document-preferences p { margin: 0 0 9px; color: var(--utility-muted); font-size: var(--ui-font-small); }
+.cache-document-preferences button { max-width: 100%; white-space: normal; }
+.cache-item { display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto; gap: 11px; padding: 7px 6px; border-top: 1px solid var(--utility-border); }
+.cache-item:has(input:checked) { background: color-mix(in srgb, var(--theme-accent) 9%, transparent); }
+.cache-item:has(input:enabled) { cursor: pointer; }
+.cache-item input { accent-color: var(--theme-accent); }
+.cache-item-copy { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.cache-item-copy small, .cache-size { color: var(--utility-muted); font-size: var(--ui-font-small); }
+.cache-size { white-space: nowrap; }
+.cache-footer { padding: var(--floating-content-inset); border-top: 1px solid var(--utility-border); }
+.cache-footer > div:first-child { font-size: var(--ui-font-small); color: var(--utility-muted); }
+.cache-footer .modal-actions { margin-top: 6px; flex-wrap: wrap; }
+.app-shell .cache-settings button,
+.app-shell .cache-settings-launch .tool-button-copy strong { font-weight: 400; }

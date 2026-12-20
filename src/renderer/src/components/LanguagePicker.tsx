@@ -1,3 +1,4 @@
+import { PickerChevron } from './PickerChevron'
 import { useEffect, useRef, useState } from 'react'
 import { INTERFACE_LANGUAGES, setInterfaceLanguage, ui, useInterfaceLanguage, type InterfaceLanguage } from '../lib/i18n'
 export const LANGUAGE_LABELS = { zh: '简体中文', en: 'English', ja: '日本語', ru: 'Русский', es: 'Español', fr: 'Français', de: 'Deutsch', pt: 'Português', ko: '한국어', ar: 'العربية' } as const
@@ -21,7 +22,7 @@ export function LanguagePicker() {
   const language = useInterfaceLanguage(), [open, setOpen] = useState(false), ref = useRef<HTMLDivElement>(null)
   useEffect(() => { if (!open) return; const close = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) setOpen(false) }; document.addEventListener('pointerdown', close); return () => document.removeEventListener('pointerdown', close) }, [open])
   return <div ref={ref} className="language-picker" dir="ltr" onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); setOpen(false); ref.current?.querySelector('button')?.focus() } }}>
-    <button type="button" className="language-picker-trigger" aria-label={`${ui('ui.interfaceLanguage')} · Language`} aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)}><svg className="language-globe" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 6h14M5 18h14"/></svg><LanguageFlag language={language}/><span lang={language}>{LANGUAGE_LABELS[language]}</span><span aria-hidden="true">⌄</span></button>
+    <button type="button" className="language-picker-trigger" aria-label={`${ui('ui.interfaceLanguage')} · Language`} aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)}><svg className="language-globe" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 6h14M5 18h14"/></svg><LanguageFlag language={language}/><span lang={language}>{LANGUAGE_LABELS[language]}</span><PickerChevron /></button>
     {open && <div className="language-picker-options" role="group" aria-label="Language">{INTERFACE_LANGUAGES.map(code => <button key={code} type="button" lang={code} aria-pressed={code === language} onClick={() => { setInterfaceLanguage(code); setOpen(false); ref.current?.querySelector('button')?.focus() }}><LanguageFlag language={code}/><span>{LANGUAGE_LABELS[code]}</span>{code === language && <span aria-hidden="true">✓</span>}</button>)}</div>}
   </div>
 }

@@ -1,12 +1,18 @@
+import { AppUpdateDownload, selectUpdateAsset, type UpdateAsset } from './app-update'
+import { prepareUpdateLaunch } from './update-installer'
 import { resourceStorageRoot, migrateResourceStorage } from './resource-storage'
 import { FeatureResourceCatalog, validResourceRequest } from './feature-resources'
 import { ResourceManager } from './resource-manager'
 import { ResourceProxyStore } from './resource-proxy'
 import { resourceTransport } from './resource-network'
 import { resourceError } from './resource-download'
+import { clearQueuedRuntimeCaches, diskCacheEntries, queueRuntimeCacheRemoval, removeCachePaths } from './cache-storage'
+import type { CacheEntry, CacheRemoval } from '../shared/cache'
 import type { ResourceAction } from '../shared/resources'
 import { LocalGrammarEngine } from './grammar'
-import { prepareMacosPrinterData } from './macos-printing'
+import { PrintCopyPreparationError, printMacosDocument } from './macos-printing'
+import { PrintJobFiles } from './print-job-files'
+import { PrintQueueError } from './print-queue-status'
 import { createLabReport } from './lab-report'
 import { readTextDocument, renderMarkdownPdf } from './markdown'
 import { renderPageText } from './page-text'
@@ -14,42 +20,52 @@ import { encodeText } from './text-encoding'
 import { documentType, isDocumentPath, isTextPath, isTextEncoding, isTextLineEnding, MAX_MARKDOWN_LENGTH, type TextEncoding } from '../shared/markdown'
 import type { SaveMarkdownRequest } from '../shared/markdown'
 import type { LabReportRequest } from '../shared/contracts'
-import { cancelOcr, recognizeOcrPage } from './ocr'
+import { cancelOcr, hasOcrJobs, recognizeOcrPage } from './ocr'
 import type { OcrPageRequest } from '../shared/ocr'
 import { convertPdfToEps, findPdfToCairo } from './eps-export'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, safeStorage, screen, shell, utilityProcess, type WebContents } from 'electron'
+import { PDFDocument } from 'pdf-lib'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, link, mkdir, mkdtemp, open, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { basename, delimiter, dirname, extname, join, parse, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
-import type { AiRequest, AiResponse, DetachedPdfDocument, DetachedWindowPosition, ExportRequest, ImageImportFile, PdfImportFile, PdfPasswordUpdate, PrinterDescriptor, PrintPdfRequest, PrintPdfResult, ReadingPosition, RecentPdf, SavePdfRequest, UpdateCheckResult, WindowDocumentState } from '../shared/contracts'
+import type { AiRequest, AiResponse, DetachedPdfDocument, DetachedWindowPosition, ExportRequest, ImageImportFile, PdfImportFile, PdfPasswordUpdate, PrinterDescriptor, PrintJobSettings, PrintPdfRequest, PrintPdfResult, ReadingPosition, RecentPdf, SavePdfRequest, UpdateCheckResult, WindowDocumentState } from '../shared/contracts'
 import { nativeWindowTitle } from '../shared/window-session'
 import { isInterfaceLanguage, translateMessage, type InterfaceLanguage, type TranslationKey } from '../shared/i18n-catalogue'
 import { compareVersions } from '../shared/version'
 import { PdfPasswordStore } from './pdf-password-store'
 import { atomicWrite } from './atomic-write'
 import { convertOfficeDocument, OfficeImportError, officeImportSourceFormat } from './office-import'
-import { buildDirectPrintOptions, buildMacosCupsPrintArguments, cupsDuplexOptionFromCapabilities, describePrinters, setPrinterDuplexSupport, validPrintOptions, waitForStablePrintPreview, windowsPrinterPreferencesArguments } from './print-settings'
+import { buildDirectPrintOptions, describePrinters, setPrinterDuplexSupport, validPrintOptions, waitForStablePrintPreview, windowsPrinterPreferencesArguments } from './print-settings'
 import { requiresSaveAs } from './save-pdf'
-import { listWindowsPrinters, printPdfWithWindowsDriver, validateWindowsPrintBackend } from './windows-printing'
+import { buildNativePrintJobOptions, listWindowsPrinters, validateWindowsPrintBackend } from './windows-printing'
 import { returnFocusToWindow, showAndFocusWindow } from './window-focus'
 import { validExternalLink } from './external-links'
+import { PdfRangeFiles, removePdfScratch } from './pdf-range-files'
+import { LARGE_PDF_THRESHOLD } from '../shared/contracts'
+import type { DesktopApi, ExportPage, LargePdfOutput, RasterExportFormat } from '../shared/contracts'
+import { bundledQpdf, changePdfProtection, combinePrintChunks, largePageNumbers, largePdfPageCount, readLargePages, writeLargeEps, writeLargeOutput } from './large-pdf-operations'
 
 let grammarEngine:LocalGrammarEngine|undefined
-let resourceService:{manager:ResourceManager;proxy:ResourceProxyStore;ready:Promise<void>}|undefined
+let cacheClearing = false
+let resourceReads = 0
+let updatePreparing = 0
+let resourceService:{manager:ResourceManager;proxy:ResourceProxyStore;transport:ReturnType<typeof resourceTransport>;ready:Promise<void>}|undefined
 function resources(){
   if(!resourceService){
     const previous=join(app.getPath('userData'),'feature-resources'),root=resourceStorageRoot(app.getPath('appData'),app.getPath('userData'),Boolean(testUserData)||app.commandLine.hasSwitch('user-data-dir')),notices=app.isPackaged?join(process.resourcesPath,'resource-notices'):join(__dirname,'../../resources/feature-notices')
     const catalog=new FeatureResourceCatalog(root,notices),proxy=new ResourceProxyStore(join(previous,'proxy.json'),safeStorage)
-    const manager=new ResourceManager(catalog,resourceTransport(proxy),(owner,state)=>{const window=BrowserWindow.getAllWindows().find(w=>w.webContents.id===owner);if(window&&!window.isDestroyed())window.webContents.send('resources:state',state)})
-    resourceService={manager,proxy,ready:migrateResourceStorage(previous,root).then(()=>catalog.cleanup())}
+    const transport=resourceTransport(proxy)
+    const manager=new ResourceManager(catalog,transport,(owner,state)=>{const window=BrowserWindow.getAllWindows().find(w=>w.webContents.id===owner);if(window&&!window.isDestroyed())window.webContents.send('resources:state',state)})
+    resourceService={manager,proxy,transport,ready:migrateResourceStorage(previous,root).then(()=>catalog.cleanup())}
   }
   return resourceService
 }
-app.on('will-quit',()=>{resourceService?.manager.stop();grammarEngine?.stop()})
 process.once('exit',()=>{resourceService?.manager.stop();grammarEngine?.stop()})
 
 interface MainWindowSession extends WindowDocumentState {
@@ -80,6 +96,7 @@ let nativePrintBusy = false
 const RECENT_PDF_LIMIT = 50
 let recentWriteQueue: Promise<void> = Promise.resolve()
 let readingPositionWriteQueue: Promise<void> = Promise.resolve()
+let readingPositionsResetAt = -1
 let passwordStore: PdfPasswordStore | undefined
 const execFileAsync = promisify(execFile)
 
@@ -95,6 +112,56 @@ app.setAboutPanelOptions({
 const releasesApi = 'https://api.github.com/repos/leyuwei/PDFuck/releases/latest'
 const releasesPage = 'https://github.com/leyuwei/PDFuck/releases'
 
+let updateDownload:AppUpdateDownload|undefined
+let updateReady:Promise<void>|undefined
+let latestInstaller:{version:string;asset:UpdateAsset}|undefined
+let launchUpdate:(()=>Promise<void>)|undefined
+let launchingUpdate=false
+let checkingInstaller=false
+function updater(){
+ if(!updateDownload){updateDownload=new AppUpdateDownload(join(resources().manager.catalog.root,'app-updates'),resources().transport,state=>{for(const window of BrowserWindow.getAllWindows())if(!window.isDestroyed())window.webContents.send('app:update-state',state)});updateReady=resources().ready.then(()=>updateDownload!.restore()).then(()=>{if(updateDownload?.state&&compareVersions(updateDownload.state.version,app.getVersion())<=0)updateDownload.action('cancel')})}
+ return updateDownload
+}
+
+async function cachedFiles() {
+  const service = resources()
+  updater()
+  await Promise.all([service.ready, updateReady])
+  return diskCacheEntries(service.manager.catalog, join(app.getPath('userData'), 'feature-resources'), app.getPath('userData'), app.getPath('sessionData'))
+}
+
+function cacheInUse(group: CacheEntry['group']) {
+  if (group === 'libraries') return resourceReads > 0 || hasOcrJobs() || resources().manager.hasRequests()
+  return group === 'updates' && Boolean(updatePreparing || updater().isBusy() || checkingInstaller || launchUpdate || launchingUpdate)
+}
+
+async function withFeatureFiles<T>(operation: () => Promise<T>): Promise<T> {
+  if (cacheClearing) throw resourceError('busy')
+  resourceReads++
+  try { return await operation() } finally { resourceReads-- }
+}
+app.on('will-quit',event=>{
+ if(launchingUpdate){event.preventDefault();return}
+ const launch=launchUpdate
+ if(!launch){
+  resourceService?.manager.stop()
+  grammarEngine?.stop()
+  updateDownload?.stop()
+  return
+ }
+ event.preventDefault()
+ launchUpdate=undefined
+ launchingUpdate=true
+ void launch().then(()=>{
+  launchingUpdate=false
+  app.quit()
+ },error=>{
+  console.error('Could not launch the update installer.',error)
+  launchingUpdate=false
+  updateDownload?.setInstalling(false,'updates.installUnavailable')
+  createMainWindow()
+ })
+})
 interface UpdatePreferences { skippedVersion?: string }
 
 function updatePreferencesPath(): string { return join(app.getPath('userData'), 'update-preferences.json') }
@@ -125,9 +192,13 @@ async function checkForUpdates(): Promise<UpdateCheckResult> {
     let releaseUrl = releasesPage
     let releaseNotes: string | undefined
     if (!latestVersion) {
-      const response = await net.fetch(releasesApi, { signal: AbortSignal.timeout(15000), headers: { Accept: 'application/vnd.github+json', 'User-Agent': `PDFuck/${currentVersion}`, 'X-GitHub-Api-Version': '2022-11-28' } })
-      if (!response.ok) return { status: 'unavailable', currentVersion }
-      const release = await response.json() as { tag_name?: unknown; html_url?: unknown; body?: unknown }
+      await resources().ready
+      const response=await resources().transport(releasesApi,{Accept:'application/vnd.github+json','User-Agent':`PDFuck/${currentVersion}`,'X-GitHub-Api-Version':'2022-11-28'},AbortSignal.timeout(15000))
+      let release:{tag_name?:unknown;html_url?:unknown;body?:unknown;assets?:unknown}
+      try{if(response.status!==200)return {status:'unavailable',currentVersion};const chunks:Buffer[]=[];let bytes=0;for await(const chunk of response.body){const data=Buffer.from(chunk);bytes+=data.length;if(bytes>4*1024*1024)throw Error('updates.unavailable');chunks.push(data)}release=JSON.parse(Buffer.concat(chunks).toString('utf8'))}finally{response.close()}
+      const asset=selectUpdateAsset(release.assets,process.platform,process.arch)
+      const version=typeof release.tag_name==='string'?release.tag_name.replace(/^v/i,''):''
+      latestInstaller=asset&&/^\d+(\.\d+){1,3}$/.test(version)?{version,asset}:undefined
       releaseNotes = typeof release.body === 'string' ? release.body.trim().slice(0, 100_000) : undefined
       latestVersion = typeof release.tag_name === 'string' ? release.tag_name.replace(/^v/i, '') : undefined
       if (typeof release.html_url === 'string' && validReleasePage(release.html_url)) releaseUrl = release.html_url
@@ -135,8 +206,8 @@ async function checkForUpdates(): Promise<UpdateCheckResult> {
     if (!latestVersion || !/^\d+(?:\.\d+){1,3}$/.test(latestVersion)) return { status: 'unavailable', currentVersion }
     if (compareVersions(latestVersion, currentVersion) <= 0) return { status: 'current', currentVersion, latestVersion, releaseUrl, releaseNotes }
     const preferences = await readUpdatePreferences()
-    if (preferences.skippedVersion === latestVersion) return { status: 'skipped', currentVersion, latestVersion, releaseUrl, releaseNotes }
-    return { status: 'available', currentVersion, latestVersion, releaseUrl, releaseNotes }
+    if (preferences.skippedVersion === latestVersion) return { status: 'skipped', currentVersion, latestVersion, releaseUrl, releaseNotes,canDownload:latestInstaller?.version===latestVersion }
+    return { status: 'available', currentVersion, latestVersion, releaseUrl, releaseNotes, canDownload:latestInstaller?.version===latestVersion }
   } catch { return { status: 'unavailable', currentVersion } }
 }
 
@@ -294,8 +365,10 @@ async function openPdfImports(paths: string[]): Promise<PdfImportFile[]> {
         })
         files.push({ name: basename(path), format: 'pdf', sourceFormat, data })
       } catch (error) {
-        if (error instanceof OfficeImportError && error.code === 'converter-unavailable') throw new Error('导入 Word 或 PowerPoint 文档需要 LibreOffice，或 Windows/macOS 上的 Microsoft Office。请安装后重试。')
-        throw new Error('无法转换 Word 或 PowerPoint 文档。请确认文件有效、未受密码保护，并检查 LibreOffice 或 Microsoft Office 权限。')
+        if (error instanceof OfficeImportError && error.code === 'converter-unavailable') {
+          throw new Error(process.platform === 'darwin' ? 'ui.officeMacConverterMissing' : 'ui.importingWordOrPowerpointDocumentsRequiresLibreofficeOrMicrosoftOffice')
+        }
+        throw new Error(process.platform === 'darwin' ? 'ui.officeMacConversionFailed' : 'ui.cannotConvertTheWordOrPowerpointDocumentConfirmThatThe')
       }
     } else throw new Error('仅支持导入 PDF、PNG、JPG、JPEG、EPS、Word 或 PowerPoint 文件。')
   }
@@ -336,7 +409,39 @@ async function refreshMacPdfAssociation(): Promise<void> {
   await execFileAsync(lsregister, ['-f', currentBundle]).catch(() => undefined)
 }
 
-async function openPdfAt(path: string) {
+const pdfRangeFiles = new PdfRangeFiles()
+const printJobFiles = new PrintJobFiles()
+const rasterExports = new Map<string, { owner: number; format: RasterExportFormat; target: string; pages: Set<number>; many: boolean }>()
+const qpdfCommand = () => bundledQpdf(process.resourcesPath, join(__dirname, '../..'))
+let pdfiumTail: Promise<unknown> = Promise.resolve()
+
+async function renderPdfium(path: string, index: number, width: number, height: number): Promise<Uint8Array> {
+  if (process.platform !== 'win32' || !Number.isSafeInteger(index) || index < 0 ||
+      !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0 || width * height > 12_000_000) {
+    throw new Error('pdf.pageRenderFailed')
+  }
+  const appPath = app.isPackaged ? app.getAppPath() : join(__dirname, '../..')
+  const unpacked = (name: string) => name.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
+  const dll = unpacked(join(appPath, 'node_modules/windows-pdf-printer-native/bin/pdfium.dll'))
+  const workerPath = unpacked(join(__dirname, 'pdfium-render-worker.js'))
+  const data = await new Promise<Uint8Array>((resolve, reject) => {
+    const worker = utilityProcess.fork(workerPath, [JSON.stringify({ dll, appPath, path, index, width, height })], { stdio: 'ignore' })
+    const done = (data?: Uint8Array) => {
+      clearTimeout(timer)
+      worker.removeAllListeners()
+      worker.kill()
+      if (data?.byteLength === width * height * 4) resolve(data)
+      else reject(new Error('pdf.pageRenderFailed'))
+    }
+    const timer = setTimeout(() => done(), 120_000)
+    worker.once('message', (message: { data?: Uint8Array }) => done(message.data))
+    worker.once('exit', () => done())
+    worker.once('error', () => done())
+  })
+  return nativeImage.createFromBitmap(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { width, height }).toPNG()
+}
+
+async function openPdfAt(path: string, owner: WebContents) {
   if (typeof path !== 'string' || !isDocumentPath(path)) throw new Error('md.invalid')
   const absolute = resolve(path)
   if (isTextPath(absolute)) {
@@ -344,10 +449,23 @@ async function openPdfAt(path: string) {
     await rememberRecentPdf(absolute).catch(() => undefined)
     return { path: absolute, name: basename(absolute), data: new Uint8Array(), credentialKey: '', markdown, encoding, lineEnding }
   }
-  const data = await readFile(absolute)
-  const credentialKey = createHash('sha256').update(data).digest('hex')
-  await rememberRecentPdf(absolute).catch(() => undefined)
-  return { path: absolute, name: basename(absolute), data: new Uint8Array(data), credentialKey }
+  const file = await open(absolute, 'r')
+  let retain = false
+  try {
+    const stat = await file.stat()
+    if (!stat.isFile()) throw new Error('md.invalid')
+    if (stat.size >= LARGE_PDF_THRESHOLD) {
+      await rememberRecentPdf(absolute).catch(() => undefined)
+      if (owner.isDestroyed()) throw new Error('pdf.largeReadFailed')
+      const rangeSource = pdfRangeFiles.add(owner.id, file, stat.size, stat.mtimeMs, absolute)
+      retain = true
+      return { path: absolute, name: basename(absolute), data: new Uint8Array(), credentialKey: '', rangeSource }
+    }
+    const data = await file.readFile()
+    const credentialKey = createHash('sha256').update(data).digest('hex')
+    await rememberRecentPdf(absolute).catch(() => undefined)
+    return { path: absolute, name: basename(absolute), data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), credentialKey }
+  } finally { if (!retain) await file.close() }
 }
 
 function recentPdfsPath(): string { return join(app.getPath('userData'), 'recent-pdfs.json') }
@@ -375,8 +493,14 @@ async function readReadingPosition(path: string): Promise<ReadingPosition | null
   return positions[resolve(path)] || null
 }
 
-async function rememberReadingPosition(path: string, position: ReadingPosition): Promise<void> {
-  readingPositionWriteQueue = readingPositionWriteQueue.catch(() => undefined).then(async () => {
+function queueReadingPositionWrite(write: () => Promise<void>): Promise<void> {
+  readingPositionWriteQueue = readingPositionWriteQueue.catch(() => undefined).then(write)
+  return readingPositionWriteQueue
+}
+
+function rememberReadingPosition(path: string, position: ReadingPosition, observedAt: number): Promise<void> {
+  return queueReadingPositionWrite(async () => {
+    if (!Number.isFinite(observedAt) || observedAt <= readingPositionsResetAt) return
     const positions = await readReadingPositions()
     positions[resolve(path)] = {
       page: Math.max(0, Math.floor(position.page)),
@@ -385,7 +509,6 @@ async function rememberReadingPosition(path: string, position: ReadingPosition):
     }
     await atomicWrite(readingPositionsPath(), new TextEncoder().encode(JSON.stringify(positions, null, 2)))
   })
-  return readingPositionWriteQueue
 }
 
 function getPasswordStore(): PdfPasswordStore {
@@ -483,84 +606,103 @@ async function openPrinterSettings(printerName: string, parent: BrowserWindow): 
   }
 }
 
-async function printPdf(request: PrintPdfRequest, parent: BrowserWindow): Promise<PrintPdfResult> {
+function checkedPrintSettings(request: PrintJobSettings, parent: BrowserWindow): PrintJobSettings {
   const language = requireWindowSession(parent.webContents).interfaceLanguage
-  if (!request.data?.length) throw new Error(nativeText(language, "ui.theCurrentPdfHasNoPrintableContent"))
-  if (!validPrintOptions(request.options)) throw new Error(nativeText(language, "ui.thePrintSettingsAreInvalid"))
+  if (!validPrintOptions(request?.options)) throw new Error(nativeText(language, "ui.thePrintSettingsAreInvalid"))
   if (typeof request.printerName !== 'string' || !request.printerName || request.printerName.length > 512 || request.printerName.includes('\0')) throw new Error(nativeText(language, "ui.selectAnAvailablePrinter"))
-  if (nativePrintBusy || (printWindow && !printWindow.isDestroyed())) throw new Error(nativeText(language, "ui.aPrintJobIsAlreadyBeingDispatchedPleaseWait"))
-  const printers = await listPrinters(parent.webContents)
-  const printer = printers.find((candidate) => candidate.name === request.printerName)
-  if (!printer) throw new Error(nativeText(language, "ui.theSelectedPrinterIsUnavailableRefreshTheListAndTry"))
-  if (request.options.duplex !== 'simplex' && printer.supportsDuplex === false) throw new Error(nativeText(language, "ui.theSelectedPrinterDoesNotSupportDuplexPrinting"))
-  const temporary = join(app.getPath('temp'), `PDFuck-print-${randomUUID()}.pdf`)
-  if (process.platform === 'win32') {
-    if (nativePrintBusy) throw new Error(nativeText(language, "ui.aPrintJobIsAlreadyBeingDispatchedPleaseWait"))
-    nativePrintBusy = true
-    try {
-      await writeFile(temporary, request.data)
-      await printPdfWithWindowsDriver(temporary, printer.name, request.options, { appPath: app.getAppPath(), temporaryPath: app.getPath('temp') })
-      return { status: 'printed' }
-    } catch (error) {
-      console.error('Native Windows print dispatch failed.', error)
-      throw new Error(nativeText(language, "ui.theNativePrintJobCouldNotBeDispatchedCheckThe"))
-    } finally {
-      nativePrintBusy = false
-      await unlink(temporary).catch(() => undefined)
-      await unlink(temporary + '.urf').catch(() => undefined)
-      returnFocusToWindow(parent)
+  const name = basename(typeof request.name === 'string' ? request.name : '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 240) || 'document.pdf'
+  return { name, printerName: request.printerName, options: request.options }
+}
+
+function printWithWindowsWorker(files: string[], settings: PrintJobSettings): Promise<void> {
+  const appPath = app.isPackaged ? app.getAppPath() : join(__dirname, '../..')
+  const unpacked = (path: string) => path.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
+  const dll = unpacked(join(appPath, 'node_modules/windows-pdf-printer-native/bin/pdfium.dll'))
+  return new Promise((resolvePrint, rejectPrint) => {
+    const worker = utilityProcess.fork(unpacked(join(__dirname, 'windows-print-worker.js')), [], { stdio: 'ignore', serviceName: 'PDFuck print' })
+    const done = (error?: string, queueError?: boolean) => {
+      worker.removeAllListeners()
+      worker.kill()
+      if (error) rejectPrint(Object.assign(new Error(error), { queueError }))
+      else resolvePrint()
     }
-  }
-  if (process.platform === 'darwin') {
-    nativePrintBusy = true
-    try {
-      await writeFile(temporary, request.data)
-      let duplexOption = null
-      try {
-        const { stdout } = await execFileAsync('/usr/bin/lpoptions', ['-p', printer.name, '-l'], { windowsHide: true, timeout: 5000, maxBuffer: 256 * 1024 })
-        duplexOption = cupsDuplexOptionFromCapabilities(stdout)
-      } catch { /* Keep the IPP-standard fallback when driver capabilities cannot be queried. */ }
-      const printable = await prepareMacosPrinterData(temporary, temporary + '.urf', printer.name, request.options, duplexOption)
-      await execFileAsync('/usr/bin/lp', buildMacosCupsPrintArguments(request.options, printer.name, printable, duplexOption), { windowsHide: true, timeout: 30000 })
-      return { status: 'printed' }
-    } catch (error) {
-      console.error('CUPS print dispatch failed.', error)
-      throw new Error(nativeText(language, "ui.thePrinterCouldNotReceiveTheJobCheckItsConnection"))
-    } finally {
-      nativePrintBusy = false
-      await unlink(temporary).catch(() => undefined)
-      await unlink(temporary + '.urf').catch(() => undefined)
-      returnFocusToWindow(parent)
-    }
-  }
-  await writeFile(temporary, request.data)
-  const window = new BrowserWindow({
-    width: 900, height: 720, show: false, skipTaskbar: true, parent, autoHideMenuBar: true, paintWhenInitiallyHidden: true,
-    title: `${nativeText(language, "ui.print")} - ${basename(request.name || 'document.pdf')}`,
-    webPreferences: { plugins: true, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false }
+    worker.once('message', (message: { success?: boolean; error?: string; queueError?: boolean }) => done(message.success ? undefined : message.error || 'Windows print failed', message.queueError))
+    worker.once('exit', (code) => done(`Windows print worker exited (${code})`))
+    worker.once('error', () => done('Windows print worker failed'))
+    worker.postMessage({ appPath, dll, files, name:settings.name, printer:settings.printerName, options:buildNativePrintJobOptions(settings.options), requested: settings.options })
   })
-  printWindow = window
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+}
+
+async function dispatchPrintJob({ folder, files, settings }: { folder: string; files: string[]; settings: PrintJobSettings }, parent: BrowserWindow): Promise<PrintPdfResult> {
+  const language = requireWindowSession(parent.webContents).interfaceLanguage
+  if (nativePrintBusy || (printWindow && !printWindow.isDestroyed())) throw new Error(nativeText(language, "ui.aPrintJobIsAlreadyBeingDispatchedPleaseWait"))
+  nativePrintBusy = true
   try {
-    await window.loadURL(pathToFileURL(temporary).href)
-    const ready = await waitForStablePrintPreview(
-      async () => (await window.webContents.capturePage()).toPNG(),
-      (milliseconds) => new Promise((resolveReady) => setTimeout(resolveReady, milliseconds))
-    )
-    if (!ready) throw new Error(nativeText(language, "ui.thePrintContentCouldNotBeLoadedPleaseTryAgain"))
-    return await new Promise<PrintPdfResult>((resolvePrint, rejectPrint) => {
-      window.webContents.print(buildDirectPrintOptions(request.options, printer.name), (success, failureReason) => {
-        if (success) resolvePrint({ status: 'printed' })
-        else rejectPrint(new Error(failureReason || nativeText(language, "ui.thePrinterCouldNotReceiveTheJobCheckItsConnection")))
-      })
+    const printers = await listPrinters(parent.webContents)
+    const printer = printers.find(candidate => candidate.name === settings.printerName)
+    if (!printer) throw new Error(nativeText(language, "ui.theSelectedPrinterIsUnavailableRefreshTheListAndTry"))
+    if (settings.options.duplex !== 'simplex' && printer.supportsDuplex === false) throw new Error(nativeText(language, "ui.theSelectedPrinterDoesNotSupportDuplexPrinting"))
+    if (process.platform === 'win32') {
+      try { await printWithWindowsWorker(files, settings); return { status: 'printed' } }
+      catch (error) {
+        console.error('Native Windows print dispatch failed.', error)
+        const message = nativeText(language, (error as { queueError?: boolean }).queueError ? "ui.printQueueReportedAnError" : "ui.theNativePrintJobCouldNotBeDispatchedCheckThe")
+        const detail = error instanceof Error ? error.message.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 240) : ''
+        throw new Error(detail ? message + '\n' + detail : message)
+      }
+    }
+    if (process.platform === 'darwin') {
+      try {
+        await printMacosDocument(qpdfCommand(), folder, files, printer.name, settings.name, settings.options)
+        return { status: 'printed' }
+      } catch (error) {
+        console.error('CUPS print dispatch failed.', error)
+        const message = error instanceof PrintCopyPreparationError ? "ui.couldNotPreparePrintCopies"
+          : error instanceof PrintQueueError ? "ui.printQueueReportedAnError" : "ui.thePrinterCouldNotReceiveTheJobCheckItsConnection"
+        throw new Error(nativeText(language, message))
+      }
+    }
+    const printable = files.length === 1 ? files[0] : join(folder, 'document.pdf')
+    if (files.length > 1) await combinePrintChunks(qpdfCommand(), files, printable)
+    const window = new BrowserWindow({
+      width: 900, height: 720, show: false, skipTaskbar: true, parent, autoHideMenuBar: true, paintWhenInitiallyHidden: true,
+      title: settings.name,
+      webPreferences: { plugins: true, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false }
     })
+    printWindow = window
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    try {
+      await window.loadURL(pathToFileURL(printable).href)
+      const ready = await waitForStablePrintPreview(
+        async () => (await window.webContents.capturePage()).toPNG(),
+        (milliseconds) => new Promise((resolveReady) => setTimeout(resolveReady, milliseconds))
+      )
+      if (!ready) throw new Error(nativeText(language, "ui.thePrintContentCouldNotBeLoadedPleaseTryAgain"))
+      return await new Promise<PrintPdfResult>((resolvePrint, rejectPrint) => {
+        window.webContents.print(buildDirectPrintOptions(settings.options, printer.name), (success, failureReason) => {
+          if (success) resolvePrint({ status: 'printed' })
+          else rejectPrint(new Error(failureReason || nativeText(language, "ui.thePrinterCouldNotReceiveTheJobCheckItsConnection")))
+        })
+      })
+    } finally {
+      if (!window.isDestroyed()) window.destroy()
+      if (printWindow === window) printWindow = null
+    }
   } finally {
-    if (!window.isDestroyed()) window.destroy()
-    if (printWindow === window) printWindow = null
-    await unlink(temporary).catch(() => undefined)
-      await unlink(temporary + '.urf').catch(() => undefined)
+    nativePrintBusy = false
     returnFocusToWindow(parent)
   }
+}
+
+async function printPdf(request: PrintPdfRequest, parent: BrowserWindow): Promise<PrintPdfResult> {
+  const settings = checkedPrintSettings(request, parent)
+  if (!request.data?.length) throw new Error(nativeText(requireWindowSession(parent.webContents).interfaceLanguage, "ui.theCurrentPdfHasNoPrintableContent"))
+  const owner = parent.webContents.id
+  const id = printJobFiles.begin(owner, app.getPath('temp'), settings)
+  try {
+    await printJobFiles.append(owner, id, request.data)
+    return await printJobFiles.submit(owner, id, job => dispatchPrintJob(job, parent))
+  } finally { await printJobFiles.cancel(owner, id) }
 }
 
 function safeDetachedPosition(position?: DetachedWindowPosition): Partial<Electron.BrowserWindowConstructorOptions> {
@@ -573,6 +715,7 @@ function validDetachedDocument(value: unknown): value is DetachedPdfDocument {
   const document = value as Partial<DetachedPdfDocument>
   const validNumber = (candidate: unknown) => typeof candidate === 'number' && Number.isFinite(candidate)
   return (document.data === undefined || document.data instanceof Uint8Array)
+    && (document.rangePdf === undefined || document.rangePdf === true && typeof document.filePath === 'string' && !document.data && !document.markdown && !document.dirty)
     && (document.markdown === undefined || (typeof document.markdown.source === 'string' && document.markdown.source.length <= MAX_MARKDOWN_LENGTH && (document.markdown.unsaved === undefined || typeof document.markdown.unsaved === 'boolean') && typeof document.markdown.savedSource === 'string' && typeof document.markdown.path === 'string' && isTextPath(document.markdown.path) && (document.markdown.encoding === undefined || isTextEncoding(document.markdown.encoding)) && (document.markdown.savedEncoding === undefined || isTextEncoding(document.markdown.savedEncoding)) && (document.markdown.lineEnding === undefined || isTextLineEnding(document.markdown.lineEnding)) && typeof document.markdown.renderedKey === 'string' && Boolean(document.markdown.options)))
     && typeof document.fileName === 'string'
     && typeof document.encrypted === 'boolean'
@@ -645,7 +788,11 @@ function createAppWindow(options: { initialPaths?: string[]; detachedDocument?: 
     if (!window.webContents.isDestroyed()) window.webContents.send('window:request-close')
   })
   const ocrOwner = window.webContents.id
-  window.webContents.once('destroyed', () => {cancelOcr(ocrOwner);resourceService?.manager.closeOwner(ocrOwner)})
+  window.webContents.once('destroyed', () => {
+    cancelOcr(ocrOwner); resourceService?.manager.closeOwner(ocrOwner); pdfRangeFiles.closeOwner(ocrOwner)
+    for (const [id, job] of rasterExports) if (job.owner === ocrOwner) rasterExports.delete(id)
+    void printJobFiles.closeOwner(ocrOwner)
+  })
   window.on('closed', () => {
     windowSessions.delete(webContentsId)
     for (const [transferId, transfer] of documentTransfers) if (transfer.source === session) clearDocumentTransfer(transferId)
@@ -698,8 +845,59 @@ app.whenReady().then(async () => {
     }
     return
   }
+  await clearQueuedRuntimeCaches(app.getPath('userData'), app.getPath('sessionData')).catch(error => console.warn('Runtime cache cleanup deferred.', error))
   void refreshMacPdfAssociation()
-  ipcMain.handle('ocr:page', async (event, request: OcrPageRequest) => {
+  ipcMain.handle('app:memory', event => {
+    requireMainWindow(event.sender)
+    const system = process.getSystemMemoryInfo()
+    const available = system.available ?? (system.free + (process.platform === 'darwin' ? system.purgeable || 0 : 0))
+    return {
+      usedBytes: app.getAppMetrics().reduce((sum, { memory }) => sum + memory.workingSetSize, 0) * 1024,
+      totalBytes: system.total * 1024,
+      availableBytes: Math.min(system.total, available) * 1024,
+    }
+  })
+  ipcMain.handle('cache:inventory', async event => {
+    requireMainWindow(event.sender)
+    const [files, bytes] = await Promise.all([cachedFiles(), event.sender.session.getCacheSize().catch(() => -1)])
+    const web: CacheEntry = { id: 'web', group: 'app', kind: 'web', bytes: Math.max(0, bytes), status: bytes < 0 ? 'unknown' : bytes ? 'stored' : 'empty' }
+    return [web, ...files.map(({ paths: _paths, ...entry }): CacheEntry => {
+      if (cacheInUse(entry.group)) return { ...entry, status: 'busy' }
+      if (entry.kind === 'update') {
+        const state = updater().state
+        if (state) return { ...entry, detail: [...new Set([entry.detail, state.name].filter(Boolean))].join(' · '),
+          status: state.phase === 'ready' ? 'stored' : state.downloaded > 0 ? 'partial' : entry.status }
+      }
+      return entry
+    })]
+  })
+  ipcMain.handle('cache:remove', async (event, ids: unknown): Promise<CacheRemoval> => {
+    requireMainWindow(event.sender)
+    if (!Array.isArray(ids) || ids.length > 32 || ids.some(id => typeof id !== 'string')) throw resourceError('invalidResource')
+    if (cacheClearing) throw resourceError('busy')
+    cacheClearing = true
+    try {
+      const files = await cachedFiles()
+      const selected = [...new Set<string>(ids)]
+      if (selected.some(id => id !== 'web' && !files.some(file => file.id === id))) throw resourceError('invalidResource')
+      const result: CacheRemoval = { failed: [], restart: false }
+      for (const id of selected) {
+        try {
+          if (id === 'web') { await event.sender.session.clearCache(); continue }
+          const entry = files.find(file => file.id === id)!
+          if (cacheInUse(entry.group) || entry.status === 'unknown') throw resourceError('busy')
+          if (id === 'runtime') { await queueRuntimeCacheRemoval(app.getPath('userData')); result.restart = true; continue }
+          if (id === 'grammar') await grammarEngine?.stopForCacheRemoval()
+          if (id === 'updates') await updater().settled()
+          if (entry.group === 'libraries') resources().manager.catalog.invalidateInstalledResources()
+          await removeCachePaths(entry.paths)
+          if (id === 'updates') updater().forgetCache()
+        } catch { result.failed.push(id) }
+      }
+      return result
+    } finally { cacheClearing = false }
+  })
+  ipcMain.handle('ocr:page', (event, request: OcrPageRequest) => withFeatureFiles(async () => {
     requireMainWindow(event.sender)
     const service=resources();await service.ready
     if(!validResourceRequest({kind:'ocr',language:request?.language})||(await service.manager.catalog.missing({kind:'ocr',language:request.language},new AbortController().signal)).length)throw resourceError('notReady')
@@ -707,7 +905,7 @@ app.whenReady().then(async () => {
     return recognizeOcrPage(event.sender.id, request, service.manager.catalog.ocrModels, value => {
       if (!event.sender.isDestroyed()) event.sender.send('ocr:progress', request.jobId, value)
     },service.manager.catalog.ocrRuntime)
-  })
+  }))
   ipcMain.on('ocr:cancel', (event, jobId: unknown) => {
     requireMainWindow(event.sender)
     if (typeof jobId === 'string') cancelOcr(event.sender.id, jobId)
@@ -715,16 +913,237 @@ app.whenReady().then(async () => {
   ipcMain.handle('pdf:choose-open', async (event) => {
     const session = requireWindowSession(event.sender)
     const result = await dialog.showOpenDialog(session.window, { title: nativeText(session.interfaceLanguage, 'md.open'), properties: ['openFile'], filters: [{ name: nativeText(session.interfaceLanguage, 'md.files'), extensions: ['pdf', 'md', 'txt'] }] })
-    return result.canceled ? null : openPdfAt(result.filePaths[0])
+    return result.canceled ? null : openPdfAt(result.filePaths[0], event.sender)
   })
-  ipcMain.handle('resources:ensure',async(event,request:unknown)=>{requireMainWindow(event.sender);if(!validResourceRequest(request))throw resourceError('invalidResource');const service=resources();await service.ready;if(event.sender.isDestroyed())return false;return service.manager.request(event.sender.id,request)})
+  ipcMain.handle('resources:ensure',async(event,request:unknown)=>{requireMainWindow(event.sender);if(!validResourceRequest(request))throw resourceError('invalidResource');const service=resources();await service.ready;if(cacheClearing)throw resourceError('busy');if(event.sender.isDestroyed())return false;return service.manager.request(event.sender.id,request)})
   ipcMain.handle('resources:state',event=>{requireMainWindow(event.sender);return resourceService?.manager.state(event.sender.id)})
-  ipcMain.handle('resources:action',(event,id:unknown,action:unknown)=>{requireMainWindow(event.sender);if(typeof id!=='string'||!['start','pause','cancel'].includes(String(action)))throw resourceError('invalidResource');resources().manager.action(event.sender.id,id,action as ResourceAction)})
+  ipcMain.handle('resources:action',(event,id:unknown,action:unknown)=>{requireMainWindow(event.sender);if(typeof id!=='string'||!['start','pause','cancel'].includes(String(action)))throw resourceError('invalidResource');if(cacheClearing&&action==='start')throw resourceError('busy');resources().manager.action(event.sender.id,id,action as ResourceAction)})
   ipcMain.on('resources:cancel',(event,request:unknown)=>{requireMainWindow(event.sender);if(validResourceRequest(request))resources().manager.cancelRequest(event.sender.id,request)})
   ipcMain.handle('resources:proxy',event=>{requireMainWindow(event.sender);return resources().proxy.publicValue()})
   ipcMain.handle('resources:proxy-save',(event,proxy:unknown)=>{requireMainWindow(event.sender);const service=resources();if(service.manager.isActive())throw resourceError('busy');return service.proxy.save(proxy)})
-  ipcMain.handle('grammar:check',async(event,request:unknown)=>{requireMainWindow(event.sender);const service=resources();await service.ready;if((await service.manager.catalog.missing({kind:'grammar'},new AbortController().signal)).length)throw resourceError('notReady');if(event.sender.isDestroyed())throw resourceError('canceled');grammarEngine??=new LocalGrammarEngine(service.manager.catalog.grammar);return grammarEngine.check(request as import('../shared/grammar').GrammarRequest)})
-  ipcMain.handle('pdf:read', (event, path: string) => { requireMainWindow(event.sender); return openPdfAt(path) })
+  ipcMain.handle('grammar:check',(event,request:unknown)=>withFeatureFiles(async()=>{requireMainWindow(event.sender);const service=resources();await service.ready;if((await service.manager.catalog.missing({kind:'grammar'},new AbortController().signal)).length)throw resourceError('notReady');if(event.sender.isDestroyed())throw resourceError('canceled');grammarEngine??=new LocalGrammarEngine(service.manager.catalog.grammar);return grammarEngine.check(request as import('../shared/grammar').GrammarRequest)}))
+  ipcMain.handle('pdf:read', (event, path: string) => { requireMainWindow(event.sender); return openPdfAt(path, event.sender) })
+  ipcMain.handle('pdf:range-read', (event, id: string, begin: number, end: number) => {
+    requireMainWindow(event.sender)
+    return pdfRangeFiles.read(event.sender.id, id, begin, end)
+  })
+  ipcMain.handle('pdf:range-release', (event, id: string) => {
+    requireMainWindow(event.sender)
+    return pdfRangeFiles.release(event.sender.id, id)
+  })
+  ipcMain.handle('pdf:large-read-pages', async (event, id: string, pages: number[]) => {
+    requireMainWindow(event.sender)
+    const input = await pdfRangeFiles.currentPath(event.sender.id, id)
+    const data = await readLargePages(qpdfCommand(), input, pages)
+    await pdfRangeFiles.currentPath(event.sender.id, id)
+    return data
+  })
+  ipcMain.handle('pdf:large-begin-edit', async (event, id: string, page: number, overlaySize?: { width: number; height: number }) => {
+    requireMainWindow(event.sender)
+    const owner = event.sender.id
+    const input = await pdfRangeFiles.currentPath(owner, id)
+    const staged = await pdfRangeFiles.stagedPage(owner, id, page)
+    if (staged) return { data: staged.data, edit: { page, overlay: staged.overlay } }
+    let data: Uint8Array
+    let overlay = false
+    try { data = await readLargePages(qpdfCommand(), input, [page]) }
+    catch (error) {
+      if (!(error instanceof Error) || error.message !== 'pdf.largeSliceLimit' ||
+          !overlaySize || ![overlaySize.width, overlaySize.height].every(value => Number.isFinite(value) && value > 0 && value <= 200_000)) throw error
+      const blank = await PDFDocument.create()
+      blank.addPage([overlaySize.width, overlaySize.height])
+      data = await blank.save()
+      overlay = true
+    }
+    await pdfRangeFiles.currentPath(owner, id)
+    return { data, edit: { page, overlay } }
+  })
+  ipcMain.handle('pdf:large-stage-page', async (event, id: string, page: number, overlay: boolean, data: Uint8Array) => {
+    requireMainWindow(event.sender)
+    const owner = event.sender.id
+    largePageNumbers([page], await largePdfPageCount(qpdfCommand(), await pdfRangeFiles.currentPath(owner, id)))
+    return pdfRangeFiles.stage(owner, id, page, overlay, data)
+  })
+  ipcMain.handle('pdf:large-preview', async (event, id: string, change: Parameters<DesktopApi['previewLargePdf']>[1] = {}) => {
+    requireMainWindow(event.sender)
+    const owner = event.sender.id
+    const confirm = () => pdfRangeFiles.currentPath(owner, id)
+    const input = await confirm()
+    const folder = await mkdtemp(join(tmpdir(), 'pdfuck-edited-preview-'))
+    let retained = false
+    try {
+      const path = join(folder, 'preview.pdf')
+      await writeLargeOutput(qpdfCommand(), input, path, change, confirm, pdfRangeFiles.stagedPages(owner, id))
+      const file = await open(path, 'r')
+      try {
+        const info = await file.stat()
+        if (event.sender.isDestroyed()) throw new Error('pdf.largeReadFailed')
+        const source = pdfRangeFiles.add(owner, file, info.size, info.mtimeMs, path, folder)
+        retained = true
+        await pdfRangeFiles.clearStages(owner, id)
+        return source
+      } finally { if (!retained) await file.close() }
+    } finally { if (!retained) await removePdfScratch(folder) }
+  })
+  ipcMain.handle('pdf:large-commit', async (event, id: string, original: string, saveAs: boolean) => {
+    const session = requireWindowSession(event.sender)
+    const owner = event.sender.id
+    const originalPath = pdfRangeFiles.path(owner, original)
+    const confirm = () => pdfRangeFiles.currentPath(owner, id)
+    const input = await confirm()
+    let target = originalPath
+    if (saveAs) {
+      const result = await dialog.showSaveDialog(session.window, { title: nativeText(session.interfaceLanguage, 'ui.saveAsPdf'),
+        defaultPath: originalPath, filters: [{ name: nativeText(session.interfaceLanguage, 'ui.pdfFiles'), extensions: ['pdf'] }] })
+      if (result.canceled || !result.filePath) return { status: 'canceled' as const }
+      target = result.filePath
+    }
+    if (!isPdf(target)) target += '.pdf'
+    target = resolve(target)
+    const sameSource = process.platform === 'win32' ? originalPath.toLowerCase() === target.toLowerCase() : originalPath === target
+    const check = async () => {
+      await confirm()
+      if (sameSource) await pdfRangeFiles.currentPath(owner, original)
+    }
+    try {
+      await check()
+      await writeLargeOutput(qpdfCommand(), input, target, {}, check, pdfRangeFiles.stagedPages(owner, id), async (output, target) => {
+        await pdfiumTail
+        await check()
+        await pdfRangeFiles.replaceFile(output, target)
+      })
+    } catch (error) {
+      if (requiresSaveAs(error)) return { status: 'save-as-required' as const, target }
+      throw error
+    }
+    const file = await open(target, 'r')
+    let retained = false
+    try {
+      const info = await file.stat()
+      if (event.sender.isDestroyed()) throw new Error('pdf.largeReadFailed')
+      const source = pdfRangeFiles.add(owner, file, info.size, info.mtimeMs, target)
+      retained = true
+      await pdfRangeFiles.clearStages(owner, id)
+      await rememberRecentPdf(target).catch(() => undefined)
+      return { status: 'saved' as const, source, path: target, name: basename(target) }
+    } finally { if (!retained) await file.close() }
+  })
+  ipcMain.handle('pdf:large-native-render', async (event, id: string, page: number, width: number, height: number) => {
+    requireMainWindow(event.sender)
+    const next = pdfiumTail.then(async () => renderPdfium(await pdfRangeFiles.currentPath(event.sender.id, id), page, width, height))
+    pdfiumTail = next.catch(() => undefined)
+    return next
+  })
+  const saveSplitFiles = async (session: ReturnType<typeof requireWindowSession>, sourceName: string, count: number,
+    prepare: (folder: string, index: number, file: string) => Promise<void>) => {
+    const result = await dialog.showSaveDialog(session.window, {
+      title: nativeText(session.interfaceLanguage, 'page.saveSplit'),
+      defaultPath: `${parse(sourceName || 'document').name}-split.pdf`,
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    })
+    if (result.canceled || !result.filePath) return null
+    const selected = parse(result.filePath)
+    const folder = await mkdtemp(join(selected.dir, '.pdfuck-split-'))
+    const published: string[] = []
+    try {
+      const files = Array.from({ length: count }, (_, index) => join(folder, `${index + 1}.pdf`))
+      for (const [index, file] of files.entries()) await prepare(folder, index, file)
+      for (const [index, file] of files.entries()) {
+        const target = join(selected.dir, `${selected.name}_${String(index + 1).padStart(3, '0')}.pdf`)
+        try {
+          try { await link(file, target) }
+          catch (error) {
+            if (!['EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+            await copyFile(file, target, constants.COPYFILE_EXCL)
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('page.splitConflict')
+          throw error
+        }
+        published.push(target)
+      }
+      return published
+    } catch (error) {
+      await Promise.all(published.map(path => unlink(path).catch(() => undefined)))
+      throw error
+    } finally { await removePdfScratch(folder) }
+  }
+  ipcMain.handle('pdf:large-write', async (event, request: LargePdfOutput) => {
+    const session = requireWindowSession(event.sender)
+    const confirmSource = () => pdfRangeFiles.currentPath(event.sender.id, request.sourceId)
+    const input = await confirmSource()
+    const format = request.format ?? 'pdf'
+    if (format !== 'pdf' && format !== 'eps' || request.separate && !request.pages?.length) {
+      throw new Error('pdf.largeInvalidPages')
+    }
+    const command = qpdfCommand()
+    if (request.splitAt) {
+      const { pages, splitAt } = request
+      if (format !== 'pdf' || !pages?.length || !splitAt.length ||
+        splitAt.some((cut, index) => !Number.isInteger(cut) || cut <= (splitAt[index - 1] ?? 0) || cut >= pages.length)) throw new Error('pdf.largeInvalidPages')
+      const boundaries = [0, ...splitAt, pages.length]
+      const stages = pdfRangeFiles.stagedPages(event.sender.id, request.sourceId)
+      return saveSplitFiles(session, request.sourceName || parse(input).base, boundaries.length - 1, async (folder, index, target) => {
+        const arranged = join(folder, 'arranged.pdf')
+        if (!index) await writeLargeOutput(command, input, arranged, request, confirmSource, stages)
+        const group = Array.from({ length: boundaries[index + 1] - boundaries[index] }, (_, offset) => boundaries[index] + offset)
+        await writeLargeOutput(command, arranged, target, { pages: group }, confirmSource)
+      })
+    }
+    if (request.pages) largePageNumbers(request.pages, await largePdfPageCount(command, input))
+    const eps = format === 'eps' ? findPdfToCairo(process.resourcesPath) : undefined
+    if (format === 'eps' && !eps) throw new Error('ui.epsNeedsPoppler')
+    const result = await dialog.showSaveDialog(session.window, {
+      title: nativeText(session.interfaceLanguage, !request.pages ? 'ui.saveAsPdf' : 'ui.export'),
+      defaultPath: join(dirname(input), `${parse(input).name}${'-export'}.${format}`),
+      filters: [{ name: format.toUpperCase(), extensions: [format] }]
+    })
+    if (result.canceled || !result.filePath) return null
+    const selected = parse(result.filePath)
+    const output = (page?: number) => join(selected.dir, `${selected.name}${page === undefined ? '' : `_${String(page + 1).padStart(3, '0')}`}.${format}`)
+    if (!request.separate && format === 'pdf') {
+      const target = output()
+      await writeLargeOutput(command, input, target, request, confirmSource)
+      return [target]
+    }
+    const outputs: string[] = []
+    for (const page of request.pages ?? []) {
+      const target = output(request.pages!.length > 1 ? page : undefined)
+      if (eps) await writeLargeEps(command, eps, input, page, target, confirmSource)
+      else await writeLargeOutput(command, input, target, { pages: [page] }, confirmSource)
+      outputs.push(target)
+    }
+    return outputs
+  })
+  ipcMain.handle('pdf:large-raster-begin', async (event, id: string, format: RasterExportFormat, pages: number[]) => {
+    const session = requireWindowSession(event.sender)
+    const input = await pdfRangeFiles.currentPath(event.sender.id, id)
+    if (format !== 'png' && format !== 'jpg') throw new Error('pdf.largeInvalidPages')
+    const selectedPages = largePageNumbers(pages, await largePdfPageCount(qpdfCommand(), input))
+    const result = await dialog.showSaveDialog(session.window, {
+      title: nativeText(session.interfaceLanguage, 'ui.export'), defaultPath: `${parse(input).name}.${format}`,
+      filters: [{ name: format.toUpperCase(), extensions: [format] }]
+    })
+    if (result.canceled || !result.filePath || event.sender.isDestroyed()) return null
+    const token = randomUUID()
+    rasterExports.set(token, { owner: event.sender.id, format, target: result.filePath,
+      pages: new Set(selectedPages.map(page => page + 1)), many: selectedPages.length > 1 })
+    return token
+  })
+  ipcMain.handle('pdf:large-raster-page', async (event, id: string, page: ExportPage) => {
+    requireMainWindow(event.sender)
+    const job = rasterExports.get(id)
+    if (!job || job.owner !== event.sender.id || !(page?.data instanceof Uint8Array) || !page.data.length ||
+        page.data.length > LARGE_PDF_THRESHOLD || !job.pages.delete(page.pageNumber)) throw new Error('pdf.largeOperationFailed')
+    const target = parse(job.target)
+    const output = join(target.dir, `${target.name}${job.many ? `_${String(page.pageNumber).padStart(3, '0')}` : ''}.${job.format}`)
+    await atomicWrite(output, page.data)
+    return output
+  })
+  ipcMain.handle('pdf:large-raster-close', (event, id: string) => {
+    requireMainWindow(event.sender)
+    if (rasterExports.get(id)?.owner === event.sender.id) rasterExports.delete(id)
+  })
   ipcMain.handle('pdf:password-get', (event, credentialKey: string) => {
     requireMainWindow(event.sender)
     return getPasswordStore().get(credentialKey)
@@ -809,20 +1228,26 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('pdf:recent', (event) => { requireMainWindow(event.sender); return readRecentPdfs() })
   ipcMain.handle('pdf:recent-clear', (event) => { requireMainWindow(event.sender); return clearRecentPdfs() })
-  ipcMain.handle('pdf:reading-position-get', (event, path: string) => {
+  ipcMain.handle('pdf:reading-position-get', async (event, path: string) => {
     requireMainWindow(event.sender)
     if (typeof path !== 'string' || !isDocumentPath(path)) throw new Error('阅读位置请求无效。')
+    await readingPositionWriteQueue.catch(() => undefined)
     return readReadingPosition(path)
   })
-  ipcMain.handle('pdf:reading-position-set', (event, request: { path: string; position: ReadingPosition }) => {
+  ipcMain.handle('pdf:reading-positions-reset', event => {
+    requireMainWindow(event.sender)
+    readingPositionsResetAt = Date.now()
+    return queueReadingPositionWrite(() => atomicWrite(readingPositionsPath(), Buffer.from('{}')))
+  })
+  ipcMain.handle('pdf:reading-position-set', (event, request: { path: string; position: ReadingPosition; observedAt: number }) => {
     requireMainWindow(event.sender)
     if (!request || typeof request.path !== 'string' || !isDocumentPath(request.path) || !request.position) throw new Error('阅读位置请求无效。')
-    return rememberReadingPosition(request.path, request.position)
+    return rememberReadingPosition(request.path, request.position, request.observedAt)
   })
-  ipcMain.on('pdf:reading-position-flush', (event, request: { path: string; position: ReadingPosition }) => {
+  ipcMain.on('pdf:reading-position-flush', (event, request: { path: string; position: ReadingPosition; observedAt: number }) => {
     requireMainWindow(event.sender)
     if (!request || typeof request.path !== 'string' || !isDocumentPath(request.path) || !request.position) return
-    void rememberReadingPosition(request.path, request.position)
+    void rememberReadingPosition(request.path, request.position, request.observedAt).catch(() => undefined)
   })
   ipcMain.handle('markdown:render', (event, request) => { requireMainWindow(event.sender); return renderMarkdownPdf(request) })
   ipcMain.handle('pdf:render-page-text', (event, request) => { requireMainWindow(event.sender); return renderPageText(request) })
@@ -851,16 +1276,20 @@ app.whenReady().then(async () => {
   ipcMain.handle('pdf:save', async (event, request: SavePdfRequest) => {
     const session = requireWindowSession(event.sender)
     const window = session.window
-    let target = request.saveAs ? undefined : request.currentPath
+    const copy = request.copyOnly || !!request.protection
+    const suggested = request.currentPath || 'document.pdf'
+    let target = request.saveAs || copy ? undefined : request.currentPath
     if (!target) {
-      const result = await dialog.showSaveDialog(window, { title: nativeText(session.interfaceLanguage, "ui.savePdf"), defaultPath: request.currentPath || 'document.pdf', filters: [{ name: nativeText(session.interfaceLanguage, "ui.pdfFiles"), extensions: ['pdf'] }] })
+      const result = await dialog.showSaveDialog(window, { title: nativeText(session.interfaceLanguage, "ui.savePdf"), defaultPath: copy ? suggested.replace(/\.pdf$/i, '-copy.pdf') : suggested, filters: [{ name: nativeText(session.interfaceLanguage, "ui.pdfFiles"), extensions: ['pdf'] }] })
       if (result.canceled || !result.filePath) return { status: 'canceled' as const }
       target = result.filePath
     }
     if (!isPdf(target)) target += '.pdf'
     const absolute = resolve(target)
+    if (copy && request.currentPath && absolute.toLowerCase() === resolve(request.currentPath).toLowerCase()) throw new Error('info.copyOnly')
+    const data = request.protection ? await changePdfProtection(qpdfCommand(), request.data, request.protection) : request.data
     try {
-      await atomicWrite(absolute, request.data)
+      await atomicWrite(absolute, data)
       return { status: 'saved' as const, path: absolute }
     } catch (error) {
       if (requiresSaveAs(error)) return { status: 'save-as-required' as const, target: absolute }
@@ -870,6 +1299,20 @@ app.whenReady().then(async () => {
   ipcMain.handle('pdf:list-printers', (event) => listPrinters(requireMainWindow(event.sender).webContents))
   ipcMain.handle('pdf:open-printer-settings', (event, printerName: string) => openPrinterSettings(printerName, requireMainWindow(event.sender)))
   ipcMain.handle('pdf:print', (event, request: PrintPdfRequest) => printPdf(request, requireMainWindow(event.sender)))
+  ipcMain.handle('pdf:print-begin', (event, settings: PrintJobSettings) =>
+    printJobFiles.begin(event.sender.id, app.getPath('temp'), checkedPrintSettings(settings, requireMainWindow(event.sender))))
+  ipcMain.handle('pdf:print-append', (event, id: string, data: Uint8Array) => {
+    requireMainWindow(event.sender)
+    return printJobFiles.append(event.sender.id, id, data)
+  })
+  ipcMain.handle('pdf:print-submit', (event, id: string) => {
+    const parent = requireMainWindow(event.sender)
+    return printJobFiles.submit(event.sender.id, id, job => dispatchPrintJob(job, parent))
+  })
+  ipcMain.handle('pdf:print-cancel', (event, id: string) => {
+    requireMainWindow(event.sender)
+    return printJobFiles.cancel(event.sender.id, id)
+  })
   ipcMain.handle('pdf:export-lab-report', async (event, request: LabReportRequest) => {
     const session = requireWindowSession(event.sender)
     const bytes = await createLabReport(request)
@@ -883,6 +1326,11 @@ app.whenReady().then(async () => {
     const session = requireWindowSession(event.sender)
     const window = session.window
     if (!['pdf', 'png', 'jpg', 'eps'].includes(request.format)) throw new Error('不支持的导出格式。')
+    if (request.split) {
+      if (request.format !== 'pdf' || request.pages.length < 2 || request.pages.some(page => !(page.data instanceof Uint8Array) || !page.data.length)) throw new Error('pdf.largeInvalidPages')
+      return saveSplitFiles(session, request.sourceName, request.pages.length,
+        (_folder, index, target) => writeFile(target, request.pages[index].data))
+    }
     const epsCommand = request.format === 'eps' ? findPdfToCairo(process.resourcesPath) : undefined
     if (request.format === 'eps' && !epsCommand) throw new Error('ui.epsNeedsPoppler')
     const stem = parse(request.sourceName || 'document').name
@@ -912,6 +1360,53 @@ app.whenReady().then(async () => {
     activeRequest.abortReason = 'user'
     activeRequest.controller.abort()
   })
+  ipcMain.handle('app:update-state',async(event)=>{requireMainWindow(event.sender);const service=updater();await updateReady;return service.state})
+  ipcMain.handle('app:update-download', async event => {
+    requireMainWindow(event.sender)
+    const check = await checkForUpdates()
+    if (!['available', 'skipped'].includes(check.status) || !latestInstaller || check.latestVersion !== latestInstaller.version) throw Error('updates.unavailable')
+    const service = updater()
+    await updateReady
+    if (cacheClearing) throw resourceError('busy')
+    updatePreparing++
+    try { await service.prepare(latestInstaller.version, latestInstaller.asset); service.action('start') }
+    finally { updatePreparing-- }
+  })
+  ipcMain.handle('app:update-action',(event,action:unknown)=>{requireMainWindow(event.sender);if(!['start','pause','cancel'].includes(String(action)))throw Error('updates.unavailable');if(cacheClearing)throw resourceError('busy');updater().action(action as ResourceAction)})
+  ipcMain.handle('app:update-open-folder',async event=>{
+    requireMainWindow(event.sender)
+    const service=updater()
+    await updateReady
+    const file=await service.installer()
+    if(await shell.openPath(dirname(file)))throw Error('updates.folderUnavailable')
+  })
+  ipcMain.handle('app:update-install',async event=>{
+    const {interfaceLanguage}=requireWindowSession(event.sender)
+    if(cacheClearing)throw resourceError('busy')
+    if(!app.isPackaged||checkingInstaller||launchUpdate||launchingUpdate)throw Error('updates.installUnavailable')
+    checkingInstaller=true
+    const service=updater()
+    try{
+      await updateReady
+      const state=service.state
+      const file=await service.installer()
+      if(!state||state!==service.state||event.sender.isDestroyed())throw Error('updates.installUnavailable')
+      const launch=await prepareUpdateLaunch(service.root,file,state.version,app.getPath('exe'),process.platform,process.arch,nativeText(interfaceLanguage,'updates.installUnavailable'))
+      if(state!==service.state||event.sender.isDestroyed())throw Error('updates.installUnavailable')
+      launchUpdate=launch
+      service.setInstalling(true)
+    }catch(error){
+      console.error('Could not prepare the update installer.',error)
+      throw Error('updates.installUnavailable')
+    }finally{checkingInstaller=false}
+    app.quit()
+  })
+  ipcMain.on('app:update-cancel-install',event=>{
+    requireMainWindow(event.sender)
+    if(!launchUpdate)return
+    launchUpdate=undefined
+    updateDownload?.setInstalling(false)
+  })
   ipcMain.handle('app:check-update', (event) => { requireMainWindow(event.sender); return checkForUpdates() })
   ipcMain.handle('app:skip-update-version', async (event, version: string) => {
     requireMainWindow(event.sender)
@@ -940,6 +1435,15 @@ app.whenReady().then(async () => {
     session.documentCount = Number.isInteger(state.documentCount) ? Math.max(0, Math.min(1000, state.documentCount!)) : Number(session.hasDocument)
     session.window.setTitle(nativeWindowTitle(session, session.interfaceLanguage))
   })
+  ipcMain.handle('window:titlebar-cursor', (event, bounds: Parameters<DesktopApi['titlebarContainsCursor']>[0]) => {
+    const window = requireMainWindow(event.sender)
+    if (!window.isFocused() || !bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return false
+    const origin = window.getContentBounds()
+    const zoom = event.sender.getZoomFactor()
+    const cursor = screen.getCursorScreenPoint()
+    const x = (cursor.x - origin.x) / zoom, y = (cursor.y - origin.y) / zoom
+    return x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+  })
   ipcMain.on('window:minimize', (event) => requireMainWindow(event.sender).minimize())
   ipcMain.on('window:toggle-maximize', (event) => { const window = requireMainWindow(event.sender); window.isMaximized() ? window.unmaximize() : window.maximize() })
   ipcMain.on('window:close', (event) => {
@@ -952,5 +1456,5 @@ app.whenReady().then(async () => {
   createMainWindow()
 })
 
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+app.on('window-all-closed', () => { if (process.platform !== 'darwin'||launchUpdate) app.quit() })
 app.on('activate', () => createMainWindow())

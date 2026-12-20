@@ -1,3 +1,4 @@
+import { RatioInput } from './RatioInput'
 import { indentSource } from '../lib/source-indentation'
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -10,7 +11,8 @@ import type { ViewMode } from '../types'
 import { t, ui, useInterfaceLanguage } from '../lib/i18n'
 import { clampFloatingPosition, floatingTop, useFloatingWindow } from '../lib/floating-window'
 import { ScrollWindow } from './ScrollWindow'
-import { SearchPanel, type SearchMatch } from './SearchPanel'
+import { SearchPanel } from './SearchPanel'
+import type { SearchMatch } from '../lib/pdf-search'
 import { isImeCompositionKey } from '../lib/keyboard-input'
 import { sourceLineStarts, sourceMirror, visibleSourceLines } from '../lib/source-editor-layout'
 import './markdown-workspace.css'
@@ -74,7 +76,7 @@ function sourceCaretPoint(editor: HTMLTextAreaElement, reveal = false) {
 }
 
 function MarkdownLayoutDialog({ document, onChange, onClose }: { document: MarkdownDocument; onChange(options: MarkdownOptions): void; onClose(): void }) {
-  const floating = useFloatingWindow(true), options = document.options
+  const floating = useFloatingWindow(true, false, { storageKey: 'pdfuck.markdown-options-window.v1' }), options = document.options
   const update = (patch: Partial<MarkdownOptions>) => onChange({ ...options, ...patch })
   return <div className="modal-backdrop md-dialog-backdrop" onClick={event => { if (event.target === event.currentTarget) onClose() }} onKeyDownCapture={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}>
     <ScrollWindow ref={floating.ref} style={floating.style} className="modal md-layout-dialog md-dialog" role="dialog" aria-modal="true" aria-labelledby="md-layout-title" footer={<div className="modal-actions"><span>A4 · {ui(`md.${options.template}`)}</span><button autoFocus type="button" className="primary" onClick={onClose}>{ui('ui.close')}</button></div>}>
@@ -86,7 +88,7 @@ function MarkdownLayoutDialog({ document, onChange, onClose }: { document: Markd
       <section className="md-dialog-section"><h3>{ui('md.format')}</h3><div className="md-layout-fields">
         <label>{ui('md.font')}<select value={options.font} onChange={event => update({ font: event.target.value as MarkdownOptions['font'] })}>{MARKDOWN_FONTS.map(font => <option key={font} value={font}>{ui(`md.${font}`)}</option>)}</select></label>
         <label>{ui('md.size')}<input type="number" min="8" max="24" step=".5" value={options.fontSize} onChange={event => { if (event.target.validity.valid) update({ fontSize: event.target.valueAsNumber }) }} /></label>
-        <label>{ui('md.line')}<input type="number" min="1.2" max="2.4" step=".05" value={options.lineHeight} onChange={event => { if (event.target.validity.valid) update({ lineHeight: event.target.valueAsNumber }) }} /></label>
+        <label>{ui('md.line')}<RatioInput min={1.2} max={2.4} value={options.lineHeight} onCommit={lineHeight=>update({lineHeight})} /></label>
         <label>{ui('md.paragraph')}<input type="number" min="0" max="24" step="1" value={options.paragraphSpacing} onChange={event => { if (event.target.validity.valid) update({ paragraphSpacing: event.target.valueAsNumber }) }} /></label>
       </div><div className="md-size-presets" role="group" aria-label={ui('md.size')}>{[10, 11, 12, 14, 16].map(size => <button type="button" key={size} aria-pressed={options.fontSize === size} onClick={() => update({ fontSize: size })}>{size} pt</button>)}</div></section>
     </ScrollWindow>
@@ -94,7 +96,7 @@ function MarkdownLayoutDialog({ document, onChange, onClose }: { document: Markd
 }
 
 function MarkdownInsertDialog({ selectedText, initialType, onInsert, onClose }: { selectedText: string; initialType: MarkdownInsertType; onInsert(type: MarkdownInsertType, content: string, address: string, options: MarkdownInsertionOptions): void; onClose(): void }) {
-  const floating = useFloatingWindow(true)
+  const floating = useFloatingWindow(true, false, { storageKey: 'pdfuck.markdown-insert-window.v1' })
   const [type, setType] = useState(initialType), [content, setContent] = useState(selectedText), [address, setAddress] = useState('')
   const [options, setOptions] = useState<MarkdownInsertionOptions>({ level: 2, rows: 2, columns: 2, language: '' })
   const preview = markdownInsertion('', 0, 0, type, content || ui(`md.${type}`), address, options).source
@@ -102,7 +104,7 @@ function MarkdownInsertDialog({ selectedText, initialType, onInsert, onClose }: 
   return <div className="modal-backdrop md-dialog-backdrop" onClick={event => { if (event.target === event.currentTarget) onClose() }} onKeyDownCapture={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}>
     <ScrollWindow ref={floating.ref} style={floating.style} className="modal md-insert-dialog md-dialog" role="dialog" aria-modal="true" aria-labelledby="md-insert-title" footer={<div className="modal-actions"><button type="button" onClick={onClose}>{ui('ui.cancel')}</button><button type="button" className="primary" disabled={!valid} onClick={() => onInsert(type, content, address, options)}>{ui('md.quick')}</button></div>}>
       <header {...floating.dragHandlers}><span className="md-dialog-icon">+</span><div><h2 id="md-insert-title">{ui('md.quick')}</h2><p>{ui('md.insertHint')}</p></div><button type="button" aria-label={ui('ui.close')} onClick={onClose}>×</button></header>
-      <div className="md-insert-layout"><nav className="md-insert-types" aria-label={ui('md.quick')}>{insertGroups.map(group => <section key={group.label}><h3>{ui(group.label)}</h3><div>{group.types.map(kind => <button type="button" key={kind} aria-pressed={type === kind} onClick={() => setType(kind)}><span className={`md-symbol md-symbol-${kind}`} aria-hidden="true">{symbols[kind]}</span>{ui(`md.${kind}`)}</button>)}</div></section>)}</nav>
+      <div className="md-insert-layout"><nav className="md-insert-types" aria-label={ui('md.quick')}>{insertGroups.map(group => <section key={group.label}><h3>{ui(group.label)}</h3><div>{group.types.map(kind => <button type="button" key={kind} aria-pressed={type === kind} onClick={() => setType(kind)}><span className={`md-symbol md-symbol-${kind}`} aria-hidden="true">{symbols[kind]}</span><span className="button-label">{ui(`md.${kind}`)}</span></button>)}</div></section>)}</nav>
         <section className="md-insert-fields"><h3>{ui(`md.${type}`)}</h3>
           {type === 'heading' && <label>{ui('md.level')}<select value={options.level} onChange={event => setOptions({ ...options, level: Number(event.target.value) })}>{[1, 2, 3, 4, 5, 6].map(level => <option key={level} value={level}>H{level}</option>)}</select></label>}
           {type !== 'rule' && <label>{ui('md.content')}<textarea autoFocus dir="auto" value={content} placeholder={ui(`md.${type}`)} onChange={event => setContent(event.target.value)} /></label>}
@@ -204,9 +206,9 @@ export const MarkdownWorkspace = forwardRef<MarkdownWorkspaceHandle, Props>(func
     } else { setSourceSearch(false); onSearchPdf() }
   }
   useImperativeHandle(ref, () => ({ openSearch }))
-  const focusSearchMatch = (match: SearchMatch) => {
+  const focusSearchMatch = (match?: SearchMatch) => {
     const text = editor.current
-    if (!text) return
+    if (!text || !match) return
     text.setSelectionRange(match.start, match.end); text.focus({ preventScroll: true }); sourceCaretPoint(text, true)
     selection.current = { start: match.start, end: match.end }; onSelection(selection.current); updateLines(); onHistoryTarget('source')
   }
@@ -323,7 +325,7 @@ export const MarkdownWorkspace = forwardRef<MarkdownWorkspaceHandle, Props>(func
     {syntaxAnchor && view !== 'pdf' && <div ref={syntaxPanel} onPointerDown={event => { if ((event.target as Element).closest('button')) event.preventDefault() }} className="md-editor-tools md-floating-tools" id="md-syntax-tools" role="toolbar" aria-label={ui('md.format')}><div className="md-syntax-toolbar"><div role="group" aria-label={ui('md.format')}>{(['bold', 'italic', 'underline', 'strike', 'inline_code'] as const).map(kind => <button key={kind} className={`md-symbol md-symbol-${kind}`} type="button" aria-label={ui(`md.${kind}`)} data-hint={shortcutHint(kind)} onClick={() => insert(kind)}>{symbols[kind]}</button>)}</div><div role="group" aria-label={ui('md.blocks')}>{(['heading', 'list', 'ordered', 'quote'] as const).map(kind => <button key={kind} className="md-symbol" type="button" aria-label={ui(`md.${kind}`)} onClick={() => { if (kind === 'heading') { setSyntaxAnchor(undefined); setDialog('heading') } else insert(kind) }}>{symbols[kind]}</button>)}</div><button type="button" className="md-quick-trigger" aria-label={ui('md.quick')} onClick={() => { setSyntaxAnchor(undefined); setDialog('link') }}><span aria-hidden="true">+</span></button></div></div>}
     {dialog === 'layout' && <MarkdownLayoutDialog document={document} onChange={next => onChange(source, next)} onClose={() => setDialog(undefined)} />}
     {dialog && dialog !== 'layout' && <MarkdownInsertDialog initialType={dialog} selectedText={source.slice(selection.current.start, selection.current.end)} onInsert={insert} onClose={() => setDialog(undefined)} />}
-    {sourceSearch && <SearchPanel sourceLabel={sourceLabel} sourceHint={ui('text.sourceSearchHint')} source={source} focusToken={searchToken} initialQuery={searchSeed.current} onClose={() => setSourceSearch(false)} onFocusTarget={focusSearchMatch} />}
+    {sourceSearch && <SearchPanel source={source} focusToken={searchToken} initialQuery={searchSeed.current} onClose={() => setSourceSearch(false)} onFocusTarget={focusSearchMatch} />}
     {encodingOpen && <div className="modal-backdrop md-dialog-backdrop" onKeyDown={event => { if (event.key === 'Escape' && !encodingBusy) setEncodingOpen(false) }}><ScrollWindow className="modal md-dialog md-encoding-dialog" role="dialog" aria-modal="true" aria-label={ui('text.encoding')}><header><h2>{ui('text.encoding')}</h2><button type="button" disabled={encodingBusy} aria-label={ui('ui.close')} onClick={() => setEncodingOpen(false)}>×</button></header><p>{ui('text.encodingHint')}</p>{([['text.readEncoding', readEncoding, setReadEncoding, true], ['text.saveEncoding', saveEncoding, setSaveEncoding, false]] as const).map(([label, value, setValue, reread]) => <section key={label}><label>{ui(label)}<select value={value} disabled={encodingBusy || (reread && document.unsaved)} onChange={event => setValue(event.target.value as TextEncoding)}>{TEXT_ENCODINGS.map(encoding => <option key={encoding} value={encoding}>{encoding.toUpperCase()}</option>)}</select></label><button type="button" disabled={encodingBusy || (reread && document.unsaved)} onClick={async () => { setEncodingBusy(true); try { if (await onEncoding(value, reread)) setEncodingOpen(false) } finally { setEncodingBusy(false) } }}>{ui(reread ? 'text.reread' : 'text.convert')}</button></section>)}</ScrollWindow></div>}
     {hint && createPortal(<div ref={tooltip} className="md-tooltip" role="tooltip">{hint.text}</div>, window.document.body)}
   </div>

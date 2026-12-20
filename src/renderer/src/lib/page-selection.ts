@@ -1,3 +1,15 @@
+/** Each marker follows the page on its right. Empty groups disappear if pages are removed. */
+export function storyboardSplitPositions(order: number[], removed: ReadonlySet<number>, before: ReadonlySet<number>): number[] {
+  const splits: number[] = []
+  let kept = 0
+  for (const page of order) {
+    if (before.has(page) && kept && splits.at(-1) !== kept) splits.push(kept)
+    if (!removed.has(page)) kept++
+  }
+  if (splits.at(-1) === kept) splits.pop()
+  return splits
+}
+
 export interface PageSelectionResult {
   pages: number[]
   invalid: string[]

@@ -1,9 +1,16 @@
-import type { PrinterDescriptor, PrintPdfOptions } from '../shared/contracts'
+import type { PrinterDescriptor, PrintPdfOptions, PrintPaperPreset } from '../shared/contracts'
 
 export function validPrintOptions(value: unknown): value is PrintPdfOptions {
   if (!value || typeof value !== 'object') return false
   const options = value as Partial<PrintPdfOptions>
-  return ['A4', 'A3', 'A5', 'Letter', 'Legal', 'Tabloid'].includes(options.pageSize || '')
+  return (options.pageSize === 'custom'
+      ? [options.customPaper?.width, options.customPaper?.height].every(value => typeof value === 'number' && value >= 25 && value <= 1200)
+      : ['A4', 'A3', 'A5', 'Letter', 'Legal', 'Tabloid'].includes(options.pageSize || ''))
+    && (options.scaleMode === undefined || ['fit', 'width', 'height', 'fill'].includes(options.scaleMode))
+    && (options.anchor === undefined || Number.isInteger(options.anchor) && options.anchor >= 0 && options.anchor <= 8)
+    && (options.smartSplit === undefined || typeof options.smartSplit === 'boolean')
+    && (options.margins === undefined || Boolean(options.margins) &&
+      [options.margins.top, options.margins.right, options.margins.bottom, options.margins.left].every(value => Number.isFinite(value) && value >= 0 && value <= 1200))
     && ['auto', 'portrait', 'landscape'].includes(options.orientation || '')
     && ['simplex', 'longEdge', 'shortEdge'].includes(options.duplex || '')
     && Number.isInteger(options.copies) && Number(options.copies) >= 1 && Number(options.copies) <= 99
@@ -13,6 +20,13 @@ export function validPrintOptions(value: unknown): value is PrintPdfOptions {
     && Number.isInteger(options.columns) && Number(options.columns) >= 1 && Number(options.columns) <= 6
     && typeof options.scale === 'number' && Number.isFinite(options.scale) && options.scale >= 25 && options.scale <= 200
     && typeof options.frame === 'boolean'
+    && (options.grayscale === undefined || typeof options.grayscale === 'boolean')
+    && (options.reverseOrder === undefined || typeof options.reverseOrder === 'boolean')
+    && (options.printAnnotations === undefined || typeof options.printAnnotations === 'boolean')
+}
+
+export function customPaperMicrons({ width, height }: NonNullable<PrintPdfOptions['customPaper']>) {
+  return { width: Math.round(Math.min(width, height) * 1000), height: Math.round(Math.max(width, height) * 1000) }
 }
 
 /**
@@ -24,7 +38,7 @@ export function buildDirectPrintOptions(options: PrintPdfOptions, printerName: s
     silent: true,
     deviceName: printerName,
     printBackground: true,
-    pageSize: options.pageSize,
+    pageSize: options.pageSize === 'custom' ? customPaperMicrons(options.customPaper!) : options.pageSize,
     duplexMode: options.duplex,
     copies: options.copies,
     collate: options.copies > 1,
@@ -32,6 +46,7 @@ export function buildDirectPrintOptions(options: PrintPdfOptions, printerName: s
     pagesPerSheet: 1,
     margins: { marginType: 'none' }
   }
+  if (options.grayscale) printOptions.color = false
   if (options.orientation !== 'auto') printOptions.landscape = options.orientation === 'landscape'
   return printOptions
 }
@@ -62,8 +77,8 @@ export function cupsDuplexSupportFromCapabilities(output: string): boolean | nul
   return choices.length && choices.every((choice) => ['none', 'off', 'one-sided'].includes(choice)) ? false : null
 }
 
-export function buildMacosCupsPrintArguments(options: PrintPdfOptions, printerName: string, pdfPath: string, duplexOption: CupsDuplexOption | null = null): string[] {
-  const media: Record<PrintPdfOptions['pageSize'], string> = {
+export function buildMacosCupsPrintArguments(options: PrintPdfOptions, printerName: string, pdfPath: string, duplexOption: CupsDuplexOption | null = null, title?: string): string[] {
+  const media: Record<PrintPaperPreset, string> = {
     A3: 'iso_a3_297x420mm', A4: 'iso_a4_210x297mm', A5: 'iso_a5_148x210mm',
     Letter: 'na_letter_8.5x11in', Legal: 'na_legal_8.5x14in', Tabloid: 'na_tabloid_11x17in'
   }
@@ -74,16 +89,21 @@ export function buildMacosCupsPrintArguments(options: PrintPdfOptions, printerNa
     ? duplexOption?.simplex ? `${duplexOption.name}=${duplexOption.simplex}` : 'sides=one-sided'
     : duplexOption ? `${duplexOption.name}=${options.duplex === 'longEdge' ? duplexOption.longEdge : duplexOption.shortEdge}`
       : `sides=${sides[options.duplex]}`
+  const paper = options.pageSize === 'custom' ? customPaperMicrons(options.customPaper!) : undefined
+  const mediaOption = options.pageSize === 'custom' ? `Custom.${paper!.width / 1000}x${paper!.height / 1000}mm` : media[options.pageSize]
   const arguments_ = [
     '-d', printerName,
     '-n', String(options.copies),
     '-o', duplexArgument,
-    '-o', `media=${media[options.pageSize]}`,
+    '-o', `media=${mediaOption}`,
     '-o', `print-quality=${options.quality === 150 ? 3 : options.quality === 300 ? 4 : 5}`,
     '-o', `collate=${options.copies > 1 ? 'true' : 'false'}`
   ]
+  if (options.grayscale) arguments_.push('-o', 'print-color-mode=monochrome')
   if (duplexOption?.name === 'Duplex') arguments_.push('-o', `sides=${sides[options.duplex]}`)
+  if (options.copies > 1) arguments_.push('-o', 'multiple-document-handling=separate-documents-collated-copies')
   if (options.orientation !== 'auto') arguments_.push('-o', `orientation-requested=${options.orientation === 'landscape' ? 4 : 3}`)
+  if (title) arguments_.push('-t', title, '--')
   arguments_.push(pdfPath)
   return arguments_
 }

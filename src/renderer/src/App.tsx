@@ -1,11 +1,15 @@
+import { AppUpdateDownload } from './components/AppUpdateDownload'
+import { ButtonHints } from './components/ButtonHints'
 import { ResourceDownloadDialog } from './components/ResourceDownloadDialog'
 import { ensureFeatureResources } from './lib/feature-resources'
 import { HistoryIcon } from './components/HistoryIcon'
 import { useFloatingWindow } from './lib/floating-window'
-import { loadReadingTools, saveReadingTools, READING_TOOLS_OFF, type ReadingTool } from './lib/reading-tools'
+import { loadReadingTools, saveReadingTools, READING_TOOLS_OFF, READING_TOOLS_STORAGE_KEY, type ReadingTool } from './lib/reading-tools'
+import { PAGE_LAYOUT_OVERRIDES_KEY } from './lib/page-layout-overrides'
 import { rasterizeMacPrintJob } from './lib/macos-print-raster'
 import { NewDocumentDialog, NewDocumentIcon } from './components/NewDocumentDialog'
 import { AboutDialog } from './components/AboutDialog'
+import { MemoryMonitor } from './components/MemoryMonitor'
 import { MarkdownWorkspace, type MarkdownWorkspaceHandle } from './components/MarkdownWorkspace'
 import { recordMarkdownEdit, stepMarkdownHistory, type MarkdownEdit, type MarkdownHistory, type MarkdownSelection } from './lib/markdown-history'
 import { documentType, isDocumentPath, markdownRenderKey, normalizeMarkdownOptions, sourceDirty, type TextEncoding, type MarkdownDocument } from '../../shared/markdown'
@@ -13,10 +17,11 @@ import { applySourceResult, applySourceFindings, countTextWords, sourceAnnotatio
 import { loadMarkdownPreferences, markdownHtml, MARKDOWN_REFRESH_DELAY, saveMarkdownPreferences, type MarkdownView } from './lib/markdown-document'
 import { OcrDialog } from './components/OcrDialog'
 import appLogo from '../../../resources/icon.svg'
+import { TitlebarWordmark } from './components/TitlebarWordmark'
 import { recognizePdf, type OcrOptions, type OcrProgress } from './lib/ocr'
 import type { AnnotationSuggestionEditor } from './components/AnnotationLab'
 import type { TextMark } from './lib/annotation-rich-text'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { AnnotationPanel } from './components/AnnotationPanel'
 import { activeBookmarkIdForPosition, BookmarkPanel } from './components/BookmarkPanel'
 import { BookmarkRecognitionDialog, type BookmarkWriteMode } from './components/BookmarkRecognitionDialog'
@@ -26,31 +31,39 @@ import { PdfSecurityNotice } from './components/PdfSecurityNotice'
 import { createPracticeDocument } from './lib/guide-document'
 import { FeatureGuide, guideNeeded, markGuideSeen, type GuideStep, type GuideAction } from './components/FeatureGuide'
 import { ToolPanel } from './components/ToolPanel'
+import { CacheSettings } from './components/CacheSettings'
+import { copyDocumentMemo, DocumentMemo, memoStorageKey, resetDocumentMemoPreferences, useDocumentMemo } from './components/DocumentMemo'
 import { AnnotationLab, type AnnotationSuggestionRequest } from './components/AnnotationLab'
 import { WindowManagerBar, reorderDocumentTabs } from './components/WindowManagerBar'
 import { documentPathKey } from './lib/document-archives'
 import { ModuleIcon } from './components/ModuleIcon'
-import { exportPdfPages } from './lib/export'
+import { exportPdfPages, renderExportPage, rasterPrintPages } from './lib/export'
+import { paintNativePdfPage } from './lib/range-page-render'
+import { canvasOutputScale } from './lib/rendering'
+import { RatioInput } from './components/RatioInput'
 import { isImeCompositionKey, isTextEntryEvent } from './lib/keyboard-input'
+import { DocumentInfo } from './components/DocumentInfo'
 import { KIND_LABEL, PdfDocumentModel } from './lib/pdf-document'
 import type { AnnotationKind, AnnotationRecord, AnnotationReply, CanvasAction, ImageDraft, ImageObjectRecord, ModuleKey, PageNumberSettings, PdfBookmark, PdfRect, TextObjectRecord, TextSelection, Tool, ViewMode, WatermarkSettings } from './types'
 import { commitFocusedFormField, writeFormField } from './lib/pdf-form-fields'
-import type { DetachedPdfDocument, DocumentTabsSnapshot, ImageImportFile, ManagedPdfDocument, PdfImportFile, PdfSecurityInfo, PrinterDescriptor, PrintPdfOptions, ReadingPosition, RecentPdf } from '../../shared/contracts'
-import type { ExportFormat } from '../../shared/contracts'
+import type { DetachedPdfDocument, DocumentTabsSnapshot, ImageImportFile, ManagedPdfDocument, PdfImportFile, PdfRangeSource, PdfSecurityInfo, PrinterDescriptor, PrintPdfOptions, ReadingPosition, RecentPdf } from '../../shared/contracts'
+import type { BlankPages, ExportFormat, LargePdfBookmark, LargePdfEdit } from '../../shared/contracts'
 import { cleanDocumentName } from '../../shared/window-session'
 import { isInterfaceLanguage, translateMessage, type InterfaceLanguage } from '../../shared/i18n-catalogue'
 import { normalizeCopiedText } from './lib/clipboard-text'
 import type { UpdateCheckResult } from '../../shared/contracts'
-import { imposePdfForPrintBatches } from './lib/print-layout'
+import { createImposedPrintSides, imposePrintChunks, type PrintSide } from './lib/print-layout'
+import { submitPreparedPrint } from './lib/print-job'
 import { fontCssFamily } from './lib/text-fonts'
 import { styledTextRaster } from './lib/styled-text'
 import { watermarkTiles } from './lib/watermarks'
-import { PdfPasswordError, probePdfPassword } from './lib/pdf-password'
+import { PdfPasswordError, probePdfPassword, type PdfPasswordFailure } from './lib/pdf-password'
+import { getRangeDocument, type PDFDocumentProxy } from './lib/pdfjs'
 import { isTemporaryDocumentPath, type CitationLink, type GrammarIssue, type InsightHit } from './lib/document-insights'
 import { bindTextSelectionToPage, type PageTextSelection } from './lib/page-text-selection'
 import { AI_LANGUAGE_NAMES, cancelAiRequest, loadAiSettings, translateText, type AiStreamProgress, type FullReviewSendMode } from './lib/ai-polish'
 import { DEFAULT_ANNOTATION_COLOR } from './lib/annotation-style'
-import { DEFAULT_ACCENT, contrastText, loadPreferences, savePreferences, type AppPreferences, type PageFitPreference } from './lib/app-preferences'
+import { DEFAULT_ACCENT, SIDEBAR_PREFERENCES_KEY, DOCUMENT_PREFERENCES_RESET_KEY, contrastText, titlebarAccent, loadPreferences, savePreferences, loadSidebarPreferences, saveSidebarPreferences, type AppPreferences, type PageFitPreference, type SidebarKey } from './lib/app-preferences'
 import { documentTransferToken, isDocumentTransferDrag } from './lib/document-transfer'
 import { initialImageRect } from './lib/image-geometry'
 import type { AutomaticAnnotationContextRequest, AutomaticAnnotationContextResult } from './lib/automatic-annotation-context'
@@ -75,13 +88,18 @@ function editableCopyName(name: string): string {
   return `${name.replace(/\.pdf$/i, '')}-editable-copy.pdf`
 }
 
-type DialogState = { type: 'new_document' } | { type: 'ocr' } | { type: 'annotation'; value: AnnotationDialogState } | { type: 'text'; initial?: TextDialogValue; edit?: boolean } | { type: 'page_numbers'; initial?: PageNumberSettings; existingCount: number } | { type: 'watermark'; initial?: WatermarkSettings; existingCount: number } | { type: 'password'; value: PdfPasswordDialogState } | { type: 'secure_storage_notice' } | { type: 'save_as_required'; target: string } | { type: 'manage_pages' } | { type: 'open_pdf' } | { type: 'merge_destination' } | { type: 'merge_files'; files: PdfImportFile[]; pageCount: number; creating: boolean } | { type: 'convert_drop'; path: string; name: string } | { type: 'page_selection'; purpose: 'export' } | { type: 'print' } | { type: 'recognize_bookmarks' } | { type: 'crop_confirm'; pageIndex: number; rect: PdfRect } | { type: 'confirm'; message: string; title?: string; confirmLabel?: string; destructive: true } | { type: 'unsaved_close'; message: string; title?: string; discardLabel?: string; saveLabel?: string } | null
+type DialogState = { type: 'document_info' } | { type: 'cache_settings' } | { type: 'new_document' } | { type: 'ocr' } | { type: 'annotation'; value: AnnotationDialogState } | { type: 'text'; initial?: TextDialogValue; edit?: boolean } | { type: 'page_numbers'; initial?: PageNumberSettings; existingCount: number } | { type: 'watermark'; initial?: WatermarkSettings; existingCount: number } | { type: 'password'; value: PdfPasswordDialogState } | { type: 'secure_storage_notice' } | { type: 'save_as_required'; target: string } | { type: 'manage_pages' } | { type: 'open_pdf' } | { type: 'merge_destination' } | { type: 'merge_files'; files: PdfImportFile[]; pageCount: number; creating: boolean } | { type: 'convert_drop'; path: string; name: string } | { type: 'page_selection'; purpose: 'export' } | { type: 'print' } | { type: 'recognize_bookmarks' } | { type: 'crop_confirm'; pageIndex: number; rect: PdfRect } | { type: 'confirm'; message: string; title?: string; confirmLabel?: string; destructive: true } | { type: 'unsaved_close'; message: string; title?: string; discardLabel?: string; saveLabel?: string } | null
 
 interface DocumentSession {
   markdown?: MarkdownDocument
   id: number
   model?: PdfDocumentModel
   data?: Uint8Array
+  rangeSource?: PdfRangeSource
+  largeEdit?: LargePdfEdit & { total: number }
+  largeOriginal?: PdfRangeSource
+  stagedPages?: boolean
+  pageBackdrop?: string
   filePath?: string
   module: ModuleKey
   tool: Tool
@@ -114,7 +132,7 @@ function emptySession(id: number): DocumentSession {
 }
 
 function sessionSummary(session: DocumentSession): ManagedPdfDocument {
-  const hasDocument = Boolean(session.data?.length)
+  const hasDocument = Boolean(session.rangeSource || session.data?.length)
   return { id: session.id, fileName: session.documentName, title: cleanDocumentName(session.documentName, hasDocument), filePath: session.markdown?.unsaved ? undefined : session.filePath, dirty: session.dirty, hasDocument, encrypted: session.encrypted }
 }
 
@@ -171,7 +189,7 @@ async function imagePreviewSource(file: ImageImportFile): Promise<{ source: stri
   }
 }
 
-function RecentWelcome({ recent, onOpen, onChoose, onClear }: { recent: RecentPdf[]; onOpen(path: string): void; onChoose(): void; onClear(): void }) {
+function RecentWelcome({ recent, accent, onOpen, onChoose, onClear }: { recent: RecentPdf[]; accent: string; onOpen(path: string): void; onChoose(): void; onClear(): void }) {
   const language = useInterfaceLanguage()
   const recentTime = (value: string) => {
     const date = new Date(value)
@@ -179,7 +197,7 @@ function RecentWelcome({ recent, onOpen, onChoose, onClear }: { recent: RecentPd
     return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   }
   return <div className="welcome-layout">
-    <section className="welcome-hero"><img className="welcome-icon" src={appLogo} alt="" aria-hidden="true" /><h1>{ui('md.welcome')}</h1><p>{ui("ui.readEditAnnotateAndExportInOneFocusedWorkspace")}</p><button className="primary" onClick={onChoose}>{ui('md.choose')}</button><small>{ui('md.drop')}</small></section>
+    <section className="welcome-hero" style={{ '--theme-accent-on': contrastText(accent, true) } as CSSProperties}><img className="welcome-icon" src={appLogo} alt="" aria-hidden="true" /><h1>{ui('md.welcome')}</h1><button className="primary" onClick={onChoose}>{ui('md.choose')}</button><small>{ui('md.drop')}</small></section>
     <section className="recent-panel"><div className="recent-heading"><div><small>{ui("ui.quickOpen")}</small><h2>{ui("ui.recentFiles")}</h2></div><div className="recent-heading-actions"><span>{recent.length ? `${recent.length} ${ui("ui.files")}` : ui("ui.noRecentFiles")}</span>{recent.length > 0 && <button type="button" onClick={onClear}>{ui('ui.clearRecentFiles')}</button>}</div></div>
       <div className="recent-list">{recent.length ? recent.map((item) => <button key={item.path} className="recent-item" onClick={() => onOpen(item.path)} title={item.path}><span className="recent-pdf-icon">{documentType(item.path) === "Markdown" ? "MD" : documentType(item.path)}</span><span className="recent-copy"><b>{item.name}</b><small>{item.path}</small></span><time>{recentTime(item.lastOpened)}</time><i>›</i></button>) : <div className="recent-empty"><span>⌁</span><b>{ui("ui.noRecentFiles")}</b><small>{ui("ui.recentlyOpenedPdfsAppearHere")}</small></div>}</div>
     </section>
@@ -193,6 +211,7 @@ function detachedDocument(session: DocumentSession): DetachedPdfDocument {
     pdfDirty: Boolean(model?.dirty),
     pdfPath: session.markdown ? model?.filePath : undefined,
     data: model?.bytes || session.data,
+    rangePdf: session.rangeSource ? true : undefined,
     filePath: session.markdown?.unsaved ? undefined : session.markdown?.path || model?.filePath || session.filePath,
     fileName: session.markdown ? session.documentName : model?.fileName || session.documentName,
     encrypted: session.encrypted,
@@ -208,6 +227,13 @@ function detachedDocument(session: DocumentSession): DetachedPdfDocument {
   }
 }
 
+async function reopenPdfRange(handoff: DetachedPdfDocument): Promise<PdfRangeSource | undefined> {
+  if (!handoff.rangePdf || !handoff.filePath) return undefined
+  const opened = await window.desktop.readPdf(handoff.filePath)
+  if (!opened.rangeSource) throw new Error('pdf.largeReadFailed')
+  return opened.rangeSource
+}
+
 function moduleName(key: ModuleKey): string {
   return key === 'view' ? ui("ui.view") : key === 'edit' ? ui("ui.edit") : key === 'annotate' ? ui("ui.annotate") : ui("ui.save")
 }
@@ -215,37 +241,59 @@ function moduleName(key: ModuleKey): string {
 function moduleTitle(key: ModuleKey, encrypted: boolean, activeModule: ModuleKey, collapsed: boolean): string {
   if (encrypted && key !== 'view') return ui("ui.encryptedPdfOpenedReadOnly")
   const name = moduleName(key)
-  return activeModule === key ? collapsed ? `${ui("ui.expand")} ${name} ${ui("ui.tools")}` : `${ui("ui.collapse")} ${name} ${ui("ui.tools")}` : `${ui("ui.open")} ${name} ${ui("ui.tools")}`
+  if (activeModule !== key) return collapsed ? name : `${ui("ui.open")} ${name} ${ui("ui.tools")}`
+  return `${ui(collapsed ? "ui.expand" : "ui.collapse")} ${name} ${ui("ui.tools")}`
 }
 
 function FitIcon({ mode }: { mode: 'width' | 'page' }) {
-  return mode === 'width'
-    ? <svg className="fit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16H7zM3 12h18M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg>
-    : <svg className="fit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5M3 8l5-5M21 8l-5-5M3 16l5 5M21 16l-5 5M8 7h8v10H8z" /></svg>
+  return <svg className="fit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={mode === 'width' ? 'M3 5v14M21 5v14M7 8h10v8H7zM3 12h4m-2-2-2 2 2 2m16-2h-4m2-2 2 2-2 2' : 'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M8 6h8v12H8z'} /></svg>
 }
 
-function DocumentTitle({ text, encrypted }: { text: string; encrypted: boolean }) {
+function DocumentTitle({ text, encrypted, onCopy }: { text: string; encrypted: boolean; onCopy?: () => void }) {
+  const titleRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLSpanElement>(null)
   const trackRef = useRef<HTMLSpanElement>(null)
-  const [overflow, setOverflow] = useState({ active: false, distance: 0, duration: 8 })
+  const [distance, setDistance] = useState(0)
   useEffect(() => {
     const viewport = viewportRef.current, track = trackRef.current
     if (!viewport || !track) return
     const measure = () => {
-      const distance = Math.max(0, track.scrollWidth - viewport.clientWidth)
-      setOverflow((current) => {
-        const next = { active: distance > 1, distance, duration: Math.max(7, distance / 22 + 5) }
-        return current.active === next.active && Math.abs(current.distance - next.distance) < 1 && Math.abs(current.duration - next.duration) < .1 ? current : next
-      })
+      setDistance(Math.max(0, track.getBoundingClientRect().width - viewport.getBoundingClientRect().width))
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(viewport); observer.observe(track)
     return () => observer.disconnect()
   }, [text])
-  return <div className={`document-title${encrypted ? ' encrypted' : ''}${overflow.active ? ' scrolling' : ''}`} title={`${text}${encrypted ? ui("ui.encryptedReadOnly") : ''}`} data-overflowing={overflow.active || undefined} style={{ '--document-title-distance': `${overflow.distance}px`, '--document-title-duration': `${overflow.duration}s` } as CSSProperties}>
+  const canCopy = Boolean(onCopy)
+  useEffect(() => {
+    const title = titleRef.current
+    const containsCursor = window.desktop?.titlebarContainsCursor
+    if (!canCopy || !title || !containsCursor) return
+    let disposed = false, timer: number
+    // Native draggable regions do not dispatch browser hover events.
+    const sample = async () => {
+      const hovered = document.visibilityState === 'visible' && document.hasFocus() &&
+        await containsCursor(title.getBoundingClientRect().toJSON()).catch(() => false)
+      if (disposed) return
+      title.toggleAttribute('data-copy-hover', hovered)
+      timer = window.setTimeout(sample, 120)
+    }
+    void sample()
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+      title.removeAttribute('data-copy-hover')
+    }
+  }, [canCopy])
+  const overflowing = distance > 1
+  return <div ref={titleRef} className={`document-title${encrypted ? ' encrypted' : ''}${overflowing ? ' scrolling' : ''}`} title={`${text}${encrypted ? ui("ui.encryptedReadOnly") : ''}`} data-overflowing={overflowing || undefined} style={{ '--document-title-distance': `${distance}px`, '--document-title-duration': `${Math.max(5, distance / 38 + 3)}s` } as CSSProperties}>
     {encrypted && <span className="document-encrypted-badge">{ui("ui.encrypted")}</span>}
-    <span ref={viewportRef} className="document-title-viewport"><span ref={trackRef} className="document-title-track">{text}</span></span>
+    <span ref={viewportRef} className="document-title-viewport" dir="auto"><span ref={trackRef} key={text} className="document-title-track">{text}</span></span>
+    {onCopy && <button type="button" className="document-title-copy" aria-label={ui('ui.copyDocumentName')} title={ui('ui.copyDocumentName')} onClick={onCopy}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+      <span>{ui('ui.copyDocumentName')}</span>
+    </button>}
   </div>
 }
 
@@ -255,7 +303,7 @@ function viewerTextObjects(model?: PdfDocumentModel): TextObjectRecord[] {
     id: `${id}-${index}`, pdfAnnotationId, pageIndex, text: settings.text, rect, locked: true, rotation: settings.rotation, opacity: settings.opacity, watermark: true,
     style: { font: settings.font, size: settings.size, color: settings.color, bold: false, italic: false, align: 'center', lineHeight: 1 }
   })))
-  return [...model.textObjects(), ...model.pageNumbers().map(({ id, pdfAnnotationId, pageIndex, text, rect, settings }) => ({
+  return [...model.textObjects(), ...model.editedPageTextBlocks(), ...model.pageNumbers().map(({ id, pdfAnnotationId, pageIndex, text, rect, settings }) => ({
     id, pdfAnnotationId, pageIndex, text, rect, locked: true,
     style: { font: settings.font, size: settings.size, color: settings.color, bold: settings.bold, italic: settings.italic, align: settings.horizontal, lineHeight: 1.25 as const }
   })), ...watermarks]
@@ -276,6 +324,7 @@ export default function App() {
   const activeDocumentIdRef = useRef(1)
   const readingPositionRef = useRef<ReadingPosition>({ page: 0, zoom: 1, offset: 0 })
   const readingPositionTimersRef = useRef<Map<number, number>>(new Map())
+  const readingObservedAtRef = useRef(0)
   const tabsSnapshotRef = useRef<DocumentTabsSnapshot>({ currentId: 1, documents: [sessionSummary(emptySession(1))] })
   const nextDocumentId = useRef(2)
   const nextUntitled = useRef(1)
@@ -290,13 +339,23 @@ export default function App() {
   const confirmResolve = useRef<((value: boolean) => void) | undefined>(undefined)
   const closeDecisionResolve = useRef<((value: UnsavedCloseDecision) => void) | undefined>(undefined)
   const bookmarkAutoCollapsedRef = useRef(false)
-  const deletingAnnotationIds = useRef(new Set<string>())
+  const deletingAnnotationIds = useRef(new Map<number, Set<string>>())
   const allowWindowCloseRef = useRef(false)
   const pendingDocumentOperationsRef = useRef(new Map<number, Promise<void>>())
   const pendingImageDocumentsRef = useRef(new Set<number>())
   const documentLifecycleLocksRef = useRef(new Set<number>())
   const windowClosingRef = useRef(false)
   const [data, setData] = useState<Uint8Array>()
+  const [rangeSource, setRangeSource] = useState<PdfRangeSource>()
+  const [largeBusy, setLargeBusy] = useState(false)
+  const largeBusyRef = useRef(false)
+  const [viewerDocument, setViewerDocument] = useState<PDFDocumentProxy>()
+  const rangePasswords = useRef(new Map<string, string>())
+  const releaseRangeSource = useCallback((source?: Pick<PdfRangeSource, 'id'>) => {
+    if (!source) return
+    rangePasswords.current.delete(source.id)
+    void window.desktop.releasePdfRange(source.id).catch(() => undefined)
+  }, [])
   const [markdown, setMarkdown] = useState<MarkdownDocument>()
   const [markdownView, setMarkdownView] = useState<MarkdownView>(() => loadMarkdownPreferences().view)
   const [sourceRange, setSourceRange] = useState<MarkdownSelection>({ start: 0, end: 0 })
@@ -354,7 +413,7 @@ export default function App() {
   const [documentName, setDocumentName] = useState('未打开文档')
   const [status, setStatus] = useState('准备就绪')
   const [aboutOpen, setAboutOpen] = useState(false)
-  const [guideOpen, setGuideOpen] = useState(() => guideNeeded(APP_VERSION))
+  const [guideOpen, setGuideOpen] = useState(() => guideNeeded())
   const guideDocumentId = useRef<number | undefined>(undefined)
   const guideSourceId = useRef<number | undefined>(undefined)
   const [ocrDocuments, setOcrDocuments] = useState<number[]>([])
@@ -377,9 +436,9 @@ export default function App() {
   const nextReadingRequest = useRef(0)
   const [dismissedTemporaryDocuments, setDismissedTemporaryDocuments] = useState<Set<number>>(() => new Set())
   const [insight, setInsight] = useState<{ kind: 'visual' | 'citation' | 'grammar' | 'abbreviation'; hits: InsightHit[] | CitationLink[] | GrammarIssue[]; notice?: string }>()
-  const insightFloating = useFloatingWindow(Boolean(insight),true)
-  const [annotationPanelCollapsed, setAnnotationPanelCollapsed] = useState(false)
+  const insightFloating = useFloatingWindow(Boolean(insight), true, { storageKey: 'pdfuck.insight-window.v1' })
   const [bookmarkPanelCollapsed, setBookmarkPanelCollapsed] = useState(false)
+  const [bookmarkHasPriority, setBookmarkHasPriority] = useState(false)
   const [annotationSuggestionsEnabled, setAnnotationSuggestionsEnabled] = useState(() => loadLabPreferences().annotationSuggestionsEnabled === true)
   const [translationEnabled, setTranslationEnabled] = useState(() => loadLabPreferences().translationEnabled === true)
   const [translationTarget, setTranslationTarget] = useState<InterfaceLanguage>(() => { const target = loadLabPreferences().translationTarget; return isInterfaceLanguage(target) ? target : interfaceLanguage })
@@ -393,14 +452,64 @@ export default function App() {
   const [windowDocumentReady, setWindowDocumentReady] = useState(false)
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate>()
   const [recentFiles, setRecentFiles] = useState<RecentPdf[]>([])
-  const [toolPanelCollapsed, setToolPanelCollapsed] = useState(false)
   const [preferences, setPreferences] = useState<AppPreferences>(loadPreferences)
-  const hasDocument = Boolean(data?.length)
-  const pdfAvailable = hasDocument && (!markdown || markdownView !== 'source')
+  const [sidebarPreferences, setSidebarPreferences] = useState(loadSidebarPreferences)
+  const [guideSidebarModule, setGuideSidebarModule] = useState<ModuleKey>()
+  const guideSidebarOpen = guideOpen && guideSidebarModule === module
+  const annotationPanelCollapsed = !(guideSidebarOpen && module === 'annotate') && sidebarPreferences.annotationList === true
+  const bookmarkNeedsRoom = module === 'annotate' && bookmarks.length > 0 && !annotationPanelCollapsed && window.innerWidth < 1240
+  const toolPanelCollapsed = !guideSidebarOpen && ((sidebarPreferences[module] ?? Boolean(markdown)) || (bookmarkNeedsRoom && bookmarkHasPriority && !bookmarkPanelCollapsed))
+  const saveSidebarCollapsed = (key: SidebarKey, collapsed: boolean) => {
+    const next = { ...sidebarPreferences, ...loadSidebarPreferences(), [key]: collapsed }
+    saveSidebarPreferences(next)
+    setSidebarPreferences(next)
+    setGuideSidebarModule(undefined)
+  }
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === SIDEBAR_PREFERENCES_KEY || event.key === null) setSidebarPreferences(loadSidebarPreferences())
+      if (event.key === DOCUMENT_PREFERENCES_RESET_KEY) {
+        setPreferences(loadPreferences())
+        setReadingPreferences(loadReadingTools())
+        setReadingRequest(undefined)
+      }
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+  const resetDocumentPreferences = async () => {
+    await window.desktop.resetReadingPositions()
+    savePreferences({ ...loadPreferences(), documentBackgrounds: {} })
+    localStorage.removeItem(READING_TOOLS_STORAGE_KEY)
+    localStorage.removeItem(PAGE_LAYOUT_OVERRIDES_KEY)
+    resetDocumentMemoPreferences()
+    const newValue = crypto.randomUUID()
+    localStorage.setItem(DOCUMENT_PREFERENCES_RESET_KEY, newValue)
+    window.dispatchEvent(new StorageEvent('storage', { key: DOCUMENT_PREFERENCES_RESET_KEY, newValue }))
+  }
+  const hasDocument = Boolean(rangeSource || data?.length)
+  const readOnlyPdf = encrypted
+  const receiveViewerDocument = useCallback((count: number, pdf?: PDFDocumentProxy) => {
+    setPageCount(count)
+    setViewerDocument(pdf)
+    setCurrentPage(current => Math.min(current, Math.max(0, count - 1)))
+  }, [])
+  const pdfAvailable = hasDocument && (!rangeSource || Boolean(viewerDocument)) && (!markdown || markdownView !== 'source')
   const pdfSelectionWords = useMemo(() => countTextWords(selection?.text || '', interfaceLanguage), [selection?.text, interfaceLanguage])
   const sourceWords = useMemo(() => countTextWords(markdown?.source || '', interfaceLanguage), [markdown?.source, interfaceLanguage])
   const selectedSourceWords = useMemo(() => countTextWords(markdown?.source.slice(sourceRange.start, sourceRange.end) || '', interfaceLanguage), [markdown?.source, sourceRange, interfaceLanguage])
   const appAccent = preferences.accent || DEFAULT_ACCENT
+  useLayoutEffect(() => {
+    const root=document.documentElement
+    root.style.setProperty('--app-accent',appAccent)
+    root.style.setProperty('--theme-accent-on',contrastText(appAccent))
+    return () => { root.style.removeProperty('--app-accent'); root.style.removeProperty('--theme-accent-on') }
+  },[appAccent])
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.dataset.theme = preferences.theme
+    return () => { delete root.dataset.theme }
+  }, [preferences.theme])
   const documentBackgroundKey = markdown?.path || modelRef.current?.filePath || documentName
   const documentBackground = preferences.documentBackgrounds[documentBackgroundKey] || (preferences.theme === 'dark' ? markdown ? '#202a3b' : '#afbbd0' : '#ffffff')
   const readingDocumentKey = markdown?.path || modelRef.current?.filePath || liveSessionRef.current.filePath || `session:${activeDocumentId}`
@@ -429,7 +538,7 @@ export default function App() {
 
   activeDocumentIdRef.current = activeDocumentId
   tabsSnapshotRef.current = documentTabs
-  liveSessionRef.current = { id: activeDocumentId, markdown, model: modelRef.current, data, filePath: markdown?.path || liveSessionRef.current.markdown?.path || modelRef.current?.filePath || liveSessionRef.current.filePath, module, tool, viewMode, zoom, fitWidthRequest, fitPageRequest, pageCount, currentPage, readingPosition: readingPositionRef.current, annotations, textObjects, imageObjects, bookmarks, selectedAnnotation, annotationFocusToken, selection, dirty, canUndo, canRedo, encrypted, security, password: documentPassword, documentName, status }
+  liveSessionRef.current = { id: activeDocumentId, markdown, model: modelRef.current, data, rangeSource, largeEdit: liveSessionRef.current.largeEdit, pageBackdrop: liveSessionRef.current.pageBackdrop, largeOriginal: liveSessionRef.current.largeOriginal, stagedPages: liveSessionRef.current.stagedPages, filePath: markdown?.path || liveSessionRef.current.markdown?.path || modelRef.current?.filePath || liveSessionRef.current.filePath, module, tool, viewMode, zoom, fitWidthRequest, fitPageRequest, pageCount, currentPage, readingPosition: readingPositionRef.current, annotations, textObjects, imageObjects, bookmarks, selectedAnnotation, annotationFocusToken, selection, dirty, canUndo, canRedo, encrypted, security, password: documentPassword, documentName, status }
   sessionsRef.current.set(activeDocumentId, liveSessionRef.current)
 
   const publishSession = useCallback((session: DocumentSession) => {
@@ -449,18 +558,18 @@ export default function App() {
       ...session,
       model,
       data: nextData,
-      filePath: session.markdown?.path || model.filePath,
+      filePath: session.markdown?.path || model.filePath || session.filePath,
       pageCount: model.pageCount,
       currentPage: Math.min(session.currentPage, model.pageCount - 1),
       annotations: model.annotations(),
       textObjects: viewerTextObjects(model),
       imageObjects: model.images(),
-      bookmarks: model.bookmarks(),
-      dirty: model.dirty || Boolean(formDraftsRef.current.get(documentId)?.size) || Boolean(session.markdown && sourceDirty(session.markdown)),
+      bookmarks: session.largeEdit ? session.bookmarks : model.bookmarks(),
+      dirty: Boolean(session.largeOriginal || session.stagedPages) || model.dirty || Boolean(formDraftsRef.current.get(documentId)?.size) || Boolean(session.markdown && sourceDirty(session.markdown)),
       markdown: session.markdown ? { ...session.markdown, pdfModified: session.markdown.pdfModified || model.canUndo || model.dirty } : undefined,
       canUndo: model.canUndo,
       canRedo: model.canRedo,
-      documentName: session.markdown ? session.documentName : model.fileName,
+      documentName: session.markdown || session.largeEdit ? session.documentName : model.fileName,
       status: message,
       security: session.security?.signatures.length ? { ...session.security, changedAfterSigning: true } : session.security
     }
@@ -498,11 +607,14 @@ export default function App() {
   }, [])
   const showError = useCallback((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error)
-    setStatus(`操作失败：${message}`)
+    const key = /^Error invoking remote method '[^']+': Error: ((?:pdf|ui)\.[a-zA-Z]+)$/.exec(message)?.[1]
+    const printError = message.replace(/^Error invoking remote method 'pdf:print(?:-(?:begin|append|submit|cancel))?': Error: /, '')
+    const translated = translateUiText(key || printError)
+    setStatus(`操作失败：${translated}`)
     // Native window.alert can leave Chromium's IME detached from the active
     // editor after a rapid failure path. Keep errors inside React so focus can
     // be restored deterministically when the user dismisses the message.
-    setErrorMessage(translateUiText(message))
+    setErrorMessage(translated)
   }, [])
   const askConfirmation = useCallback((message: string, options?: { title?: string; confirmLabel?: string }): Promise<boolean> => new Promise((resolve) => { confirmResolve.current = resolve; setDialog({ type: 'confirm', message, title: options?.title, confirmLabel: options?.confirmLabel, destructive: true }) }), [])
   const clearRecentFiles = useCallback(async (restoreOpenDialog = false) => {
@@ -513,13 +625,84 @@ export default function App() {
     }
     if (restoreOpenDialog) setDialog({ type: 'open_pdf' })
   }, [askConfirmation, showError])
+  const memoKey = hasDocument ? memoStorageKey(markdown?.path || liveSessionRef.current.filePath, markdown?.draftMemoId) : undefined
+  const [memo, changeMemo] = useDocumentMemo(memoKey, showError)
+  const copySavedMemo = useCallback((oldPath: string | undefined, newPath: string, draftId?: string) => {
+    try { copyDocumentMemo(memoStorageKey(oldPath, draftId), memoStorageKey(newPath)) }
+    catch { showError(new Error('memo.saveFailed')) }
+  }, [showError])
   const askUnsavedClose = useCallback((message: string, options?: { title?: string; discardLabel?: string; saveLabel?: string }): Promise<UnsavedCloseDecision> => new Promise((resolve) => { closeDecisionResolve.current = resolve; setDialog({ type: 'unsaved_close', message, title: options?.title, discardLabel: options?.discardLabel, saveLabel: options?.saveLabel }) }), [])
+  const alignLegacyInsertions = useCallback(async (model: PdfDocumentModel) => {
+    if (modelRef.current !== model || !model.annotations().some(annotation => annotation.kind === 'insert' && annotation.insertionAligned === false)) return
+    const documentId = activeDocumentIdRef.current
+    const layouts = await viewerRef.current?.insertionLayouts()
+    if (modelRef.current !== model || documentId !== activeDocumentIdRef.current) throw new Error(ui('ui.theActiveDocumentChangedOpenTheToolAgain'))
+    if (layouts && await model.alignInsertionMarkers(layouts)) syncModel(ui('ui.insertText'), false, model, documentId)
+  }, [syncModel])
+  const activateSession = useCallback((session: DocumentSession) => {
+    if (session.id !== activeDocumentIdRef.current) readingObservedAtRef.current = 0
+    commitFocusedFormField()
+    if (session.model) session = { ...session, data: session.model.bytes }
+    const absolutePage = session.largeEdit?.page ?? session.currentPage
+    if (absolutePage !== session.readingPosition.page) {
+      session = { ...session, readingPosition: { page: absolutePage, zoom: session.zoom, offset: 0 } }
+    }
+    if (annotationFocusTimer.current !== undefined) window.clearTimeout(annotationFocusTimer.current)
+    const pendingAnnotation = annotationResolve.current, pendingText = textResolve.current, pendingPassword = passwordResolve.current, pendingSecureStorage = secureStorageResolve.current, pendingConfirmation = confirmResolve.current, pendingCloseDecision = closeDecisionResolve.current
+    annotationResolve.current = undefined; textResolve.current = undefined; passwordResolve.current = undefined; secureStorageResolve.current = undefined; confirmResolve.current = undefined; closeDecisionResolve.current = undefined
+    pendingAnnotation?.(null); pendingText?.(null); pendingPassword?.(null); pendingSecureStorage?.(false); pendingConfirmation?.(false); pendingCloseDecision?.('cancel')
+    annotationFocusTimer.current = undefined; setFocusedAnnotation(undefined)
+    sessionsRef.current.set(session.id, session); liveSessionRef.current = session; activeDocumentIdRef.current = session.id; modelRef.current = session.model; dirtyRef.current = session.dirty; readingPositionRef.current = session.readingPosition
+    setActiveDocumentId(session.id); setData(session.data); setRangeSource(session.rangeSource); setViewerDocument(undefined); setImageDraft(undefined); setBookmarkHasPriority(false); setModule(session.module); setTool(session.tool); setViewMode(session.viewMode); setZoom(session.zoom); setFitWidthRequest(session.fitWidthRequest); setFitPageRequest(session.fitPageRequest)
+    setSourceRange(sourceRanges.current.get(session.id) || { start: 0, end: 0 }); setMarkdown(session.markdown); setMarkdownError(undefined); setMarkdownRendering(false); setMarkdownHistoryTarget(session.markdown && !session.markdown.unsaved && loadMarkdownPreferences().view === 'pdf' ? 'pdf' : 'source'); setMarkdownSelection(undefined)
+    setPageCount(session.pageCount); setCurrentPage(session.currentPage); setAnnotations(session.annotations); setTextObjects(session.textObjects); setImageObjects(session.imageObjects); setBookmarks(session.bookmarks)
+    setSelectedAnnotation(session.selectedAnnotation); setSelectedAnnotationIds(session.selectedAnnotation ? [session.selectedAnnotation] : []); setAnnotationFocusToken(session.annotationFocusToken); setSelection(session.selection)
+    setDirty(session.dirty); setCanUndo(session.canUndo); setCanRedo(session.canRedo); setEncrypted(session.encrypted); setSecurity(session.security); setDocumentPassword(session.password); setDocumentName(session.documentName); setStatus(session.status); setDialog(null); setErrorMessage(undefined)
+    setImagePlacementBusy(pendingImageDocumentsRef.current.has(session.id))
+    setInsight(undefined)
+    setReadingRequest(undefined)
+  }, [])
+  const stageRangePage = useCallback(async (session: DocumentSession) => {
+    if (!session.rangeSource || !session.largeEdit || !session.model?.dirty) return
+    const { page, overlay } = session.largeEdit
+    await window.desktop.stageLargePdfPage(session.rangeSource.id, page, overlay, (await session.model.prepareSave()).data)
+    session.stagedPages = true
+  }, [])
+  const fullRangeSession = useCallback((session: DocumentSession, source: PdfRangeSource, module: ModuleKey,
+    dirty: boolean, path = session.filePath, name = session.documentName): DocumentSession => {
+    const page = session.largeEdit?.page ?? session.currentPage
+    const count = session.largeEdit?.total ?? session.pageCount
+    return { ...session, rangeSource: source, filePath: path, documentName: name, module, dirty, largeEdit: undefined, stagedPages: false,
+      model: undefined, data: undefined, tool: 'none', pageBackdrop: undefined, selection: undefined, selectedAnnotation: undefined,
+      annotations: [], textObjects: [], imageObjects: [], canUndo: false, canRedo: false, pageCount: count, currentPage: page,
+      readingPosition: { ...session.readingPosition, page } }
+  }, [])
   const saveSession = useCallback(async (session: DocumentSession, saveAs = false, automaticSaveAs = false, allowLifecycleLock = false, target: 'all' | 'source' | 'pdf' = 'all'): Promise<boolean> => {
     if (!await commitFocusedFormField()) return false
-    if (!session.model) return false
+    if (!session.model && !session.rangeSource) return false
     try { return await runDocumentOperation(session.id, async () => {
       session = sessionsRef.current.get(session.id) || session
       const model = session.model
+      if (session.rangeSource) {
+        if (!session.dirty && !saveAs) return true
+        if (formDraftsRef.current.get(session.id)?.size) return false
+        if (session.id === activeDocumentIdRef.current && model) await alignLegacyInsertions(model)
+        await stageRangePage(session)
+        const original = session.largeOriginal ?? session.rangeSource
+        if (session.id === activeDocumentIdRef.current) setStatus('pdf.largeProcessing')
+        let result = await window.desktop.commitLargePdf(session.rangeSource.id, original.id, saveAs)
+        if (result.status === 'save-as-required' && automaticSaveAs) result = await window.desktop.commitLargePdf(session.rangeSource.id, original.id, true)
+        if (result.status === 'save-as-required') { setDialog({ type: 'save_as_required', target: result.target }); return false }
+        if (result.status === 'canceled') return false
+        copySavedMemo(session.filePath, result.path)
+        const next = { ...fullRangeSession(session, result.source, session.largeEdit ? 'view' : session.module, false, result.path, result.name),
+          largeOriginal: undefined, status: t('pdf.largeSaved', { path: result.path }) }
+        publishSession(next)
+        if (session.id === activeDocumentIdRef.current) activateSession(next)
+        releaseRangeSource(session.rangeSource)
+        if (original.id !== session.rangeSource.id) releaseRangeSource(original)
+        return true
+      }
       if (!model) return false
       if (formDraftsRef.current.get(session.id)?.size) return false
       if (session.markdown && target !== 'pdf') {
@@ -532,27 +715,61 @@ export default function App() {
           if (result.status !== 'saved') return false
           const current = sessionsRef.current.get(session.id)
           if (!current?.markdown) return false
-          const nextMd = { ...current.markdown, path: result.path, unsaved: false, savedSource: md.source, savedEncoding: md.encoding }
+          copySavedMemo(md.path, result.path, md.draftMemoId)
+          const nextMd = { ...current.markdown, path: result.path, draftMemoId: undefined, unsaved: false, savedSource: md.source, savedEncoding: md.encoding }
           publishSession({ ...current, markdown: nextMd, filePath: result.path, documentName: result.path.split(/[\\/]/).pop()!, dirty: model.dirty || sourceDirty(nextMd), status: `已保存 · ${result.path}` })
           window.desktop.recentPdfs().then(setRecentFiles).catch(() => undefined)
         }
         if (target === 'source' || !model.dirty) return true
       }
-      if (!saveAs && !model.dirty) return true
+      await alignLegacyInsertions(model)
       try {
-        let result = await window.desktop.savePdf({ data: model.bytes, currentPath: model.filePath || session.markdown?.path.replace(/\.(md|txt)$/i, '.pdf'), saveAs: saveAs || Boolean(session.markdown && !model.filePath) })
-        if (result.status === 'save-as-required' && automaticSaveAs) result = await window.desktop.savePdf({ data: model.bytes, currentPath: model.filePath, saveAs: true })
+        const prepared = await model.prepareSave(preferences.annotationAuthor)
+        if (!saveAs && !model.dirty && !prepared.repairedDocument) return true
+        let result = await window.desktop.savePdf({ data: prepared.data, currentPath: model.filePath || session.markdown?.path.replace(/\.(md|txt)$/i, '.pdf'), saveAs: saveAs || Boolean(session.markdown && !model.filePath) })
+        if (result.status === 'save-as-required' && automaticSaveAs) result = await window.desktop.savePdf({ data: prepared.data, currentPath: model.filePath, saveAs: true })
         if (result.status === 'canceled') return false
         if (result.status === 'save-as-required') { setStatus('无法直接保存：请选择其他位置另存'); setDialog({ type: 'save_as_required', target: result.target }); return false }
-        model.markSaved(result.path)
+        if (!session.markdown) copySavedMemo(model.filePath || session.filePath, result.path)
+        model.markSaved(result.path, prepared)
         const latest = session.id === activeDocumentIdRef.current && modelRef.current === model ? liveSessionRef.current : sessionsRef.current.get(session.id)
         if (!latest || latest.model !== model) return false
         const nextSession = { ...latest, filePath: latest.markdown?.path || model.filePath, documentName: latest.markdown ? latest.documentName : model.fileName, data: model.bytes, dirty: Boolean(latest.markdown && sourceDirty(latest.markdown)), status: `已保存 · ${result.path}` }
+        if (prepared.repairedDocument && session.id === activeDocumentIdRef.current) setData(nextSession.data)
         publishSession(nextSession)
         return true
       } catch (error) { showError(error); return false }
     }, allowLifecycleLock) } catch (error) { showError(error); return false }
-  }, [publishSession, runDocumentOperation, showError])
+  }, [preferences.annotationAuthor, activateSession, alignLegacyInsertions, copySavedMemo, fullRangeSession, publishSession, releaseRangeSource, runDocumentOperation, showError, stageRangePage])
+  const materializeRange = useCallback(async (session: DocumentSession, module: ModuleKey, change?: Parameters<typeof window.desktop.previewLargePdf>[1]) => {
+    const source = session.rangeSource
+    if (!source) return
+    await stageRangePage(session)
+    const preview = session.stagedPages || change ? await window.desktop.previewLargePdf(source.id, change) : source
+    const next = fullRangeSession(session, preview, module, session.dirty || Boolean(change))
+    if (preview.id !== source.id) {
+      next.largeOriginal = session.largeOriginal ?? source
+      if (session.largeOriginal) releaseRangeSource(source)
+    }
+    next.status = 'pdf.largeWorkspace'
+    publishSession(next)
+    if (activeDocumentIdRef.current === session.id) activateSession(next)
+  }, [activateSession, fullRangeSession, publishSession, releaseRangeSource, stageRangePage])
+  const runRangeTransition = useCallback(async (operation: (session: DocumentSession) => Promise<void>) => {
+    if (largeBusyRef.current) return
+    const { id } = liveSessionRef.current
+    largeBusyRef.current = true
+    setLargeBusy(true)
+    try {
+      if (!await commitFocusedFormField()) return
+      await runDocumentOperation(id, async () => {
+        const session = sessionsRef.current.get(id)
+        if (!session?.rangeSource || formDraftsRef.current.get(id)?.size) return
+        await operation(session)
+      })
+    } catch (error) { if (id === activeDocumentIdRef.current) showError(error) }
+    finally { largeBusyRef.current = false; setLargeBusy(false) }
+  }, [runDocumentOperation, showError])
   const saveDirtySessions = useCallback(async (allowLifecycleLock = false): Promise<boolean> => {
     sessionsRef.current.set(activeDocumentIdRef.current, liveSessionRef.current)
     const sessions = [...sessionsRef.current.values()].filter((session) => session.dirty).sort((left, right) => Number(right.id === activeDocumentIdRef.current) - Number(left.id === activeDocumentIdRef.current))
@@ -583,42 +800,24 @@ export default function App() {
       allowWindowCloseRef.current = true; dirtyRef.current = false; closing = true
       window.setTimeout(() => { allowWindowCloseRef.current = false; windowClosingRef.current = false }, 1500)
       window.desktop.windowClose()
-    } finally { if (!closing) windowClosingRef.current = false }
+    } finally { if (!closing) { windowClosingRef.current = false; window.desktop.cancelUpdateInstall() } }
   }, [askConfirmation, askUnsavedClose, saveDirtySessions, showError, waitForDocumentOperations])
-  const activateSession = useCallback((session: DocumentSession) => {
-    commitFocusedFormField()
-    if (session.model) session = { ...session, data: session.model.bytes }
-    if (annotationFocusTimer.current !== undefined) window.clearTimeout(annotationFocusTimer.current)
-    const pendingAnnotation = annotationResolve.current, pendingText = textResolve.current, pendingPassword = passwordResolve.current, pendingSecureStorage = secureStorageResolve.current, pendingConfirmation = confirmResolve.current, pendingCloseDecision = closeDecisionResolve.current
-    annotationResolve.current = undefined; textResolve.current = undefined; passwordResolve.current = undefined; secureStorageResolve.current = undefined; confirmResolve.current = undefined; closeDecisionResolve.current = undefined
-    pendingAnnotation?.(null); pendingText?.(null); pendingPassword?.(null); pendingSecureStorage?.(false); pendingConfirmation?.(false); pendingCloseDecision?.('cancel')
-    annotationFocusTimer.current = undefined; setFocusedAnnotation(undefined)
-    sessionsRef.current.set(session.id, session); liveSessionRef.current = session; activeDocumentIdRef.current = session.id; modelRef.current = session.model; dirtyRef.current = session.dirty; readingPositionRef.current = session.readingPosition
-    setActiveDocumentId(session.id); setData(session.data); setImageDraft(undefined); setModule(session.module); setTool(session.tool); setViewMode(session.viewMode); setZoom(session.zoom); setFitWidthRequest(session.fitWidthRequest); setFitPageRequest(session.fitPageRequest)
-    setSourceRange(sourceRanges.current.get(session.id) || { start: 0, end: 0 }); setMarkdown(session.markdown); setMarkdownError(undefined); setMarkdownRendering(false); setMarkdownHistoryTarget(session.markdown && !session.markdown.unsaved && loadMarkdownPreferences().view === 'pdf' ? 'pdf' : 'source'); setMarkdownSelection(undefined)
-    setPageCount(session.pageCount); setCurrentPage(session.currentPage); setAnnotations(session.annotations); setTextObjects(session.textObjects); setImageObjects(session.imageObjects); setBookmarks(session.bookmarks)
-    setSelectedAnnotation(session.selectedAnnotation); setSelectedAnnotationIds(session.selectedAnnotation ? [session.selectedAnnotation] : []); setAnnotationFocusToken(session.annotationFocusToken); setSelection(session.selection)
-    setDirty(session.dirty); setCanUndo(session.canUndo); setCanRedo(session.canRedo); setEncrypted(session.encrypted); setSecurity(session.security); setDocumentPassword(session.password); setDocumentName(session.documentName); setStatus(session.status); setDialog(null); setErrorMessage(undefined)
-    setImagePlacementBusy(pendingImageDocumentsRef.current.has(session.id))
-    setInsight(undefined)
-    setReadingRequest(undefined)
-  }, [])
   const askPdfPassword = useCallback((value: PdfPasswordDialogState): Promise<PdfPasswordDialogResult | null> => new Promise((resolve) => { passwordResolve.current = resolve; setDialog({ type: 'password', value }) }), [])
   const askSecureStorageNotice = useCallback((): Promise<boolean> => new Promise((resolve) => { secureStorageResolve.current = resolve; setDialog({ type: 'secure_storage_notice' }) }), [])
   const addOpened = useCallback(async (opened: Awaited<ReturnType<typeof window.desktop.readPdf>>, unsaved = false) => {
-    if (!await commitFocusedFormField()) return
+    if (!await commitFocusedFormField()) { releaseRangeSource(opened.rangeSource); return }
     if (opened.markdown !== undefined) {
       const options = loadMarkdownPreferences().options
       const bytes = await window.desktop.renderMarkdown({ html: markdownHtml(opened.markdown, opened.path), sourcePath: opened.path, options, unsaved })
       const model = await PdfDocumentModel.load(bytes, undefined, opened.name.replace(/\.(md|txt)$/i, '.pdf'))
       sessionsRef.current.set(activeDocumentIdRef.current, liveSessionRef.current)
-      const replaceBlank = !liveSessionRef.current.data?.length && tabsSnapshotRef.current.documents.length === 1
+      const replaceBlank = !sessionSummary(liveSessionRef.current).hasDocument && tabsSnapshotRef.current.documents.length === 1
       const id = replaceBlank ? activeDocumentIdRef.current : nextDocumentId.current++
-      const md: MarkdownDocument = { unsaved, path: opened.path, source: opened.markdown, savedSource: opened.markdown, encoding: opened.encoding || 'utf-8', savedEncoding: opened.encoding || 'utf-8', lineEnding: opened.lineEnding, options, renderedKey: markdownRenderKey({ path: opened.path, source: opened.markdown, options }) }
+      const md: MarkdownDocument = { unsaved, draftMemoId: unsaved ? crypto.randomUUID() : undefined, path: opened.path, source: opened.markdown, savedSource: opened.markdown, encoding: opened.encoding || 'utf-8', savedEncoding: opened.encoding || 'utf-8', lineEnding: opened.lineEnding, options, renderedKey: markdownRenderKey({ path: opened.path, source: opened.markdown, options }) }
       const session: DocumentSession = { ...emptySession(id), markdown: md, model, data: model.bytes, filePath: unsaved ? undefined : opened.path, documentName: opened.name, dirty: unsaved, pageCount: model.pageCount, fitWidthRequest: nextFitRequest.current++, status: unsaved ? 'text.unsavedWarning' : `已打开 · ${opened.path}` }
       const current = tabsSnapshotRef.current
       const snapshot = { currentId: id, documents: replaceBlank ? [sessionSummary(session)] : [...current.documents, sessionSummary(session)] }
-      tabsSnapshotRef.current = snapshot; setDocumentTabs(snapshot); setToolPanelCollapsed(true); setBookmarkPanelCollapsed(true); activateSession(session)
+      tabsSnapshotRef.current = snapshot; setDocumentTabs(snapshot); setBookmarkPanelCollapsed(true); activateSession(session)
       window.desktop.recentPdfs().then(setRecentFiles).catch(() => undefined)
       return true
     }
@@ -631,7 +830,7 @@ export default function App() {
     let pageCountFromProbe = 0
     let security: PdfSecurityInfo | undefined
     let passwordSaveFailed = false
-    while (true) {
+    while (!opened.rangeSource) {
       try {
         const probe = await probePdfPassword(opened.data, password)
         pageCountFromProbe = probe.pageCount
@@ -671,22 +870,24 @@ export default function App() {
       const saved = shouldSave ? await window.desktop.updatePdfPassword({ credentialKey: opened.credentialKey, password }).catch(() => false) : true
       passwordSaveFailed = rememberPassword && !saved
     }
-    const model = encryptedDocument ? undefined : await PdfDocumentModel.load(opened.data, opened.path, opened.name)
+    const model = encryptedDocument || opened.rangeSource ? undefined : await PdfDocumentModel.load(opened.data, opened.path, opened.name)
     const readingPosition = await window.desktop.getReadingPosition(opened.path).catch(() => null)
     sessionsRef.current.set(activeDocumentIdRef.current, liveSessionRef.current)
-    const replaceBlank = !modelRef.current && tabsSnapshotRef.current.documents.length === 1
+    const replaceBlank = !sessionSummary(liveSessionRef.current).hasDocument && tabsSnapshotRef.current.documents.length === 1
     const id = replaceBlank ? activeDocumentIdRef.current : nextDocumentId.current++
+    const position = readingPosition?.page || 0
+    const initialPage = opened.rangeSource ? position : Math.min(position, Math.max(0, (model?.pageCount || pageCountFromProbe) - 1))
     const session: DocumentSession = {
-      ...emptySession(id), model, data: model?.bytes || opened.data, filePath: model?.filePath || opened.path, encrypted: encryptedDocument, security, password,
-      currentPage: Math.min(readingPosition?.page || 0, Math.max(0, (model?.pageCount || pageCountFromProbe) - 1)), zoom: readingPosition?.zoom || 1,
+      ...emptySession(id), model, data: opened.rangeSource ? undefined : model?.bytes || opened.data, rangeSource: opened.rangeSource, filePath: model?.filePath || opened.path, encrypted: encryptedDocument, security, password,
+      currentPage: initialPage, zoom: readingPosition?.zoom || 1,
       fitWidthRequest: preferences.pageFit === 'width' ? nextFitRequest.current++ : 0,
       fitPageRequest: preferences.pageFit === 'page' ? nextFitRequest.current++ : 0,
       readingPosition: readingPosition
-        ? { ...readingPosition, page: Math.min(readingPosition.page, Math.max(0, (model?.pageCount || pageCountFromProbe) - 1)) }
+        ? { ...readingPosition, page: initialPage }
         : { page: 0, zoom: 1, offset: 0 },
       documentName: model?.fileName || opened.name, pageCount: model?.pageCount || pageCountFromProbe,
       annotations: model?.annotations() || [], textObjects: viewerTextObjects(model), imageObjects: model?.images() || [], bookmarks: model?.bookmarks() || [],
-      status: encryptedDocument ? `${prompted ? ui('ui.openedWithPassword') : ui('ui.encryptedPdfOpenedReadOnly')}${passwordSaveFailed ? ui('ui.secureStorageUnavailablePasswordNotSaved') : ''}` : `已打开 · ${opened.path}`
+      status: opened.rangeSource ? 'pdf.largeWorkspace' : encryptedDocument ? `${prompted ? ui('ui.openedWithPassword') : ui('ui.encryptedPdfOpenedReadOnly')}${passwordSaveFailed ? ui('ui.secureStorageUnavailablePasswordNotSaved') : ''}` : `已打开 · ${opened.path}`
     }
     sessionsRef.current.set(id, session)
     setDocumentTabs((current) => {
@@ -697,7 +898,7 @@ export default function App() {
     activateSession(session)
     window.desktop.recentPdfs().then(setRecentFiles).catch(() => undefined)
     return true
-  }, [activateSession, askPdfPassword, askSecureStorageNotice, preferences.pageFit])
+  }, [activateSession, askPdfPassword, askSecureStorageNotice, preferences.pageFit, releaseRangeSource])
   const changeMarkdown = useCallback((source: string, options: MarkdownDocument['options'], edit?: MarkdownEdit) => {
     const session = liveSessionRef.current
     if (!session.markdown || windowClosingRef.current || documentLifecycleLocksRef.current.has(session.id)) return
@@ -814,13 +1015,14 @@ export default function App() {
   }, [activateSession, askConfirmation, runDocumentOperation, securityConversionBusy, showError])
   const restoreDetachedDocument = useCallback(async (handoff: DetachedPdfDocument) => {
     const id = activeDocumentIdRef.current
+    const rangeSource = await reopenPdfRange(handoff)
     const model = handoff.encrypted || !handoff.data?.length ? undefined : await PdfDocumentModel.load(handoff.data, handoff.markdown ? handoff.pdfPath : handoff.filePath, handoff.markdown ? handoff.fileName.replace(/\.(md|txt)$/i, '.pdf') : handoff.fileName)
     if ((handoff.markdown ? handoff.pdfDirty : handoff.dirty) && model) model.markUnsaved()
     const pageCountFromModel = model?.pageCount || handoff.pageCount
     const currentPage = Math.min(Math.max(0, handoff.currentPage), Math.max(0, pageCountFromModel - 1))
     const readingPosition = { ...handoff.readingPosition, page: Math.min(Math.max(0, handoff.readingPosition.page), Math.max(0, pageCountFromModel - 1)) }
     const session: DocumentSession = {
-      ...emptySession(id), markdown: handoff.markdown, model, data: model?.bytes || handoff.data, filePath: handoff.markdown?.path || model?.filePath || handoff.filePath,
+      ...emptySession(id), markdown: handoff.markdown, model, data: model?.bytes || handoff.data, rangeSource, filePath: handoff.markdown?.path || model?.filePath || handoff.filePath,
       encrypted: handoff.encrypted, security: handoff.security, password: handoff.password, dirty: Boolean(handoff.dirty), canUndo: false, canRedo: false,
       module: handoff.encrypted ? 'view' : handoff.module, viewMode: handoff.viewMode, zoom: handoff.zoom, fitWidthRequest: 0, fitPageRequest: 0,
       pageCount: pageCountFromModel, currentPage, readingPosition, documentName: handoff.markdown ? handoff.fileName : model?.fileName || handoff.fileName,
@@ -832,16 +1034,17 @@ export default function App() {
   }, [activateSession])
   const addTransferredDocument = useCallback(async (handoff: DetachedPdfDocument) => {
     sessionsRef.current.set(activeDocumentIdRef.current, liveSessionRef.current)
+    const rangeSource = await reopenPdfRange(handoff)
     const model = handoff.encrypted || !handoff.data?.length ? undefined : await PdfDocumentModel.load(handoff.data, handoff.markdown ? handoff.pdfPath : handoff.filePath, handoff.markdown ? handoff.fileName.replace(/\.(md|txt)$/i, '.pdf') : handoff.fileName)
     if ((handoff.markdown ? handoff.pdfDirty : handoff.dirty) && model) model.markUnsaved()
     const pageCountFromModel = model?.pageCount || handoff.pageCount
     const currentPage = Math.min(Math.max(0, handoff.currentPage), Math.max(0, pageCountFromModel - 1))
     const readingPosition = { ...handoff.readingPosition, page: Math.min(Math.max(0, handoff.readingPosition.page), Math.max(0, pageCountFromModel - 1)) }
     const current = tabsSnapshotRef.current
-    const replaceBlank = !modelRef.current && current.documents.length === 1
+    const replaceBlank = !sessionSummary(liveSessionRef.current).hasDocument && current.documents.length === 1
     const id = replaceBlank ? activeDocumentIdRef.current : nextDocumentId.current++
     const session: DocumentSession = {
-      ...emptySession(id), markdown: handoff.markdown, model, data: model?.bytes || handoff.data, filePath: handoff.markdown?.path || model?.filePath || handoff.filePath,
+      ...emptySession(id), markdown: handoff.markdown, model, data: model?.bytes || handoff.data, rangeSource, filePath: handoff.markdown?.path || model?.filePath || handoff.filePath,
       encrypted: handoff.encrypted, security: handoff.security, password: handoff.password, dirty: Boolean(handoff.dirty), canUndo: false, canRedo: false,
       module: handoff.encrypted ? 'view' : handoff.module, viewMode: handoff.viewMode, zoom: handoff.zoom, fitWidthRequest: 0, fitPageRequest: 0,
       pageCount: pageCountFromModel, currentPage, readingPosition, documentName: handoff.markdown ? handoff.fileName : model?.fileName || handoff.fileName,
@@ -856,9 +1059,9 @@ export default function App() {
     if (pendingDocumentOperationsRef.current.has(id)) return false
     sessionsRef.current.set(activeDocumentIdRef.current, liveSessionRef.current)
     const session = sessionsRef.current.get(id)
-    if (!session) return false
+    if (!session || session.largeEdit || session.largeOriginal) return false
     outboundDocumentTransfers.current.set(transferId, id)
-    void window.desktop.beginDocumentTransfer(transferId, detachedDocument(session)).catch((error) => {
+    void window.desktop.beginDocumentTransfer(transferId, { ...detachedDocument(session), password: session.rangeSource ? rangePasswords.current.get(session.rangeSource.id) || session.password : session.password }).catch((error) => {
       outboundDocumentTransfers.current.delete(transferId)
       showError(error)
     })
@@ -885,7 +1088,7 @@ export default function App() {
     const current = tabsSnapshotRef.current
     const removedIndex = current.documents.findIndex((item) => item.id === id)
     const remaining = current.documents.filter((item) => item.id !== id)
-    sessionsRef.current.delete(id); markdownHistories.current.delete(id)
+    sessionsRef.current.delete(id); markdownHistories.current.delete(id); releaseRangeSource(session.rangeSource); releaseRangeSource(session.largeOriginal)
     if (!remaining.length) { window.desktop.windowClose(); return }
     if (id !== activeDocumentIdRef.current) {
       const snapshot = { ...current, documents: remaining }
@@ -897,7 +1100,7 @@ export default function App() {
     if (!next) return
     const snapshot = { currentId: next.id, documents: remaining }
     tabsSnapshotRef.current = snapshot; setDocumentTabs(snapshot); activateSession(next)
-  }, [activateSession])
+  }, [activateSession, releaseRangeSource])
   const openPath = useCallback(async (path: string) => {
     try { await addOpened(await window.desktop.readPdf(path)) } catch (error) { showError(error) }
   }, [addOpened, showError])
@@ -939,15 +1142,25 @@ export default function App() {
     setDocumentTabs((current) => { const snapshot = { ...current, currentId: id }; tabsSnapshotRef.current = snapshot; return snapshot })
     activateSession(session)
   }, [activateSession, waitForDocumentOperations])
-  const closeDocument = useCallback(async (id: number) => {
-    if (!await commitFocusedFormField()) return
+  const isSavedBackgroundTab = useCallback((id: number) => {
+    if (id === activeDocumentIdRef.current || ocrDocuments.includes(id) ||
+      pendingImageDocumentsRef.current.has(id) || formDraftsRef.current.get(id)?.size) return false
+    const session = sessionsRef.current.get(id)
+    return Boolean(session?.filePath && !isTemporaryDocumentPath(session.filePath) &&
+      !session.dirty && !session.model?.dirty && !session.stagedPages && !session.largeOriginal &&
+      (!session.markdown || !session.markdown.unsaved && !sourceDirty(session.markdown)))
+  }, [ocrDocuments])
+  const closeDocument = useCallback(async (id: number, savedBackgroundOnly = false) => {
+    if (savedBackgroundOnly) {
+      if (!isSavedBackgroundTab(id) || pendingDocumentOperationsRef.current.has(id)) return
+    } else if (!await commitFocusedFormField()) return
     if (windowClosingRef.current || documentLifecycleLocksRef.current.has(id)) return
     documentLifecycleLocksRef.current.add(id)
     try {
       await waitForDocumentOperations(id)
       sessionsRef.current.set(activeDocumentIdRef.current, liveSessionRef.current)
       let session = sessionsRef.current.get(id)
-      if (!session) return
+      if (!session || savedBackgroundOnly && !isSavedBackgroundTab(id)) return
       if (session.dirty) {
         const decision = await askUnsavedClose(t('close.document', { name: session.documentName }))
         if (decision === 'cancel') return
@@ -963,7 +1176,7 @@ export default function App() {
       const current = tabsSnapshotRef.current
       const closedIndex = current.documents.findIndex((item) => item.id === id)
       const remaining = current.documents.filter((item) => item.id !== id)
-      sessionsRef.current.delete(id); markdownHistories.current.delete(id); formDraftsRef.current.delete(id)
+      sessionsRef.current.delete(id); markdownHistories.current.delete(id); formDraftsRef.current.delete(id); releaseRangeSource(session.rangeSource); releaseRangeSource(session.largeOriginal)
       if (id !== activeDocumentIdRef.current) {
         const snapshot = { ...current, documents: remaining }; tabsSnapshotRef.current = snapshot; setDocumentTabs(snapshot); return
       }
@@ -977,7 +1190,30 @@ export default function App() {
       }
       const snapshot = { currentId: next.id, documents: remaining }; tabsSnapshotRef.current = snapshot; setDocumentTabs(snapshot); activateSession(next)
     } finally { documentLifecycleLocksRef.current.delete(id) }
-  }, [activateSession, askUnsavedClose, saveSession, waitForDocumentOperations])
+  }, [activateSession, askUnsavedClose, isSavedBackgroundTab, releaseRangeSource, saveSession, waitForDocumentOperations])
+  const savedBackgroundTabs = documentTabs.documents.filter(({ id }) => !documentLifecycleLocksRef.current.has(id) &&
+    !pendingDocumentOperationsRef.current.has(id) && isSavedBackgroundTab(id))
+  const closeSavedBackgroundTabs = async () => {
+    let count = 0
+    for (const { id } of savedBackgroundTabs) {
+      if (!sessionsRef.current.has(id)) continue
+      await closeDocument(id, true)
+      if (!sessionsRef.current.has(id)) count += 1
+    }
+    return count
+  }
+  const requestRangePassword = useCallback(async (source: PdfRangeSource, reason: PdfPasswordFailure) => {
+    const session = liveSessionRef.current
+    if (session.rangeSource?.id !== source.id) return undefined
+    const cached = rangePasswords.current.get(source.id)
+    if (cached !== undefined && reason === 'required') return cached
+    rangePasswords.current.delete(source.id)
+    const response = await askPdfPassword({ fileName: session.documentName, reason, allowRemember: false })
+    if (liveSessionRef.current.rangeSource?.id !== source.id) return undefined
+    if (!response) { void closeDocument(session.id); return undefined }
+    rangePasswords.current.set(source.id, response.password)
+    return response.password
+  }, [askPdfPassword, closeDocument])
   const reorderDocuments = useCallback((sourceId: number, targetId: number) => {
     setDocumentTabs((current) => {
       const snapshot = reorderDocumentTabs(current, sourceId, targetId)
@@ -993,12 +1229,12 @@ export default function App() {
       await waitForDocumentOperations(id)
       sessionsRef.current.set(activeDocumentIdRef.current, liveSessionRef.current)
       const session = sessionsRef.current.get(id)
-      if (!session) return
-      await window.desktop.detachDocument(detachedDocument(session), position)
+      if (!session || session.largeEdit || session.largeOriginal) return
+      await window.desktop.detachDocument({ ...detachedDocument(session), password: session.rangeSource ? rangePasswords.current.get(session.rangeSource.id) || session.password : session.password }, position)
       const current = tabsSnapshotRef.current
       const closedIndex = current.documents.findIndex((item) => item.id === id)
       const remaining = current.documents.filter((item) => item.id !== id)
-      sessionsRef.current.delete(id); markdownHistories.current.delete(id); formDraftsRef.current.delete(id)
+      sessionsRef.current.delete(id); markdownHistories.current.delete(id); formDraftsRef.current.delete(id); releaseRangeSource(session.rangeSource)
       if (id !== activeDocumentIdRef.current) {
         const snapshot = { ...current, documents: remaining }
         tabsSnapshotRef.current = snapshot; setDocumentTabs(snapshot)
@@ -1016,7 +1252,7 @@ export default function App() {
       tabsSnapshotRef.current = snapshot; setDocumentTabs(snapshot); activateSession(next)
     } catch (error) { showError(error) }
     finally { documentLifecycleLocksRef.current.delete(id) }
-  }, [activateSession, showError, waitForDocumentOperations])
+  }, [activateSession, releaseRangeSource, showError, waitForDocumentOperations])
 
   useEffect(() => {
     let active = true, changed = false
@@ -1108,7 +1344,11 @@ export default function App() {
   }, [dirty, documentName, documentTabs, encrypted, hasDocument, windowDocumentReady])
   const handleReadingPositionChange = useCallback((position: ReadingPosition) => {
     const id = activeDocumentIdRef.current
-    const normalized = { page: position.page, zoom: position.zoom, offset: position.offset || 0 }
+    const normalized = { page: liveSessionRef.current.largeEdit?.page ?? position.page, zoom: position.zoom, offset: position.offset || 0 }
+    const last = readingPositionRef.current
+    if (last.page === normalized.page && last.zoom === normalized.zoom && last.offset === normalized.offset) return
+    const observedAt = Date.now()
+    readingObservedAtRef.current = observedAt
     readingPositionRef.current = normalized
     setActiveBookmarkId((current) => {
       const next = clickedBookmarkRef.current?.documentId === id ? clickedBookmarkRef.current.id : activeBookmarkIdForPosition(liveSessionRef.current.bookmarks, normalized.page, normalized.offset)
@@ -1122,7 +1362,7 @@ export default function App() {
     if (previous !== undefined) window.clearTimeout(previous)
     const timer = window.setTimeout(() => {
       readingPositionTimersRef.current.delete(id)
-      void window.desktop.setReadingPosition(path, normalized).catch(() => undefined)
+      void window.desktop.setReadingPosition(path, normalized, observedAt).catch(() => undefined)
     }, 250)
     readingPositionTimersRef.current.set(id, timer)
   }, [])
@@ -1152,17 +1392,17 @@ export default function App() {
   useEffect(() => {
     const persist = () => {
       const path = liveSessionRef.current.markdown?.path || modelRef.current?.filePath || liveSessionRef.current.filePath
-      if (path && data?.length) window.desktop.flushReadingPosition(path, readingPositionRef.current)
+      if (path && (rangeSource || data?.length)) window.desktop.flushReadingPosition(path, readingPositionRef.current, readingObservedAtRef.current)
     }
     window.addEventListener('beforeunload', persist)
     return () => window.removeEventListener('beforeunload', persist)
-  }, [data])
+  }, [data, rangeSource])
   useEffect(() => {
     setDocumentTabs((current) => {
       const documents = current.documents.map((item) => item.id === activeDocumentId ? sessionSummary(liveSessionRef.current) : item)
       const snapshot = { currentId: activeDocumentId, documents }; tabsSnapshotRef.current = snapshot; return snapshot
     })
-  }, [activeDocumentId, data, dirty, documentName, encrypted])
+  }, [activeDocumentId, data, rangeSource, dirty, documentName, encrypted])
 
   const askAnnotation = (value: AnnotationDialogState, request?: AutomaticAnnotationContextRequest): Promise<AnnotationDialogResult | null> => new Promise((resolve) => {
     const pending = annotationResolve.current
@@ -1193,7 +1433,7 @@ export default function App() {
   }, [runDocumentOperation, syncModel])
   const mutate = useCallback(async (operation: (model: PdfDocumentModel) => Promise<unknown>, message: string, refreshDocument = true, onFailure = showError) => {
     const model = modelRef.current, documentId = activeDocumentIdRef.current; if (!model) return false
-    try { return await runDocumentOperation(documentId, async () => { await operation(model); syncModel(message, refreshDocument, model, documentId); return true }) } catch (error) { onFailure(error); return false }
+    try { return await runDocumentOperation(documentId, async () => { if (sessionsRef.current.get(documentId)?.model !== model) return false; await operation(model); syncModel(message, refreshDocument, model, documentId); return true }) } catch (error) { onFailure(error); return false }
   }, [runDocumentOperation, showError, syncModel])
   const chooseMergeFiles = useCallback(async (creating: boolean) => {
     const documentId = activeDocumentIdRef.current
@@ -1217,7 +1457,7 @@ export default function App() {
         if (activeDocumentIdRef.current !== documentId) return
         sessionsRef.current.set(documentId, liveSessionRef.current)
         const current = tabsSnapshotRef.current
-        const replaceBlank = !liveSessionRef.current.data?.length && current.documents.length === 1
+        const replaceBlank = !sessionSummary(liveSessionRef.current).hasDocument && current.documents.length === 1
         const id = replaceBlank ? documentId : nextDocumentId.current++
         const session: DocumentSession = { ...emptySession(id), model, data: model.bytes, documentName: model.fileName, pageCount: model.pageCount, dirty: model.dirty, canUndo: model.canUndo, canRedo: model.canRedo, annotations: model.annotations(), textObjects: viewerTextObjects(model), imageObjects: model.images(), bookmarks: model.bookmarks(), module: 'edit', fitWidthRequest: nextFitRequest.current++, status: ui('ui.mergedDocumentPdf') }
         const snapshot = { currentId: id, documents: replaceBlank ? [sessionSummary(session)] : [...current.documents, sessionSummary(session)] }
@@ -1240,32 +1480,69 @@ export default function App() {
     } catch (error) { showError(error) }
   }, [confirmMergeFiles, showError])
   const previewRecognizedBookmarks = useCallback(async (options: BookmarkRecognitionOptions): Promise<RecognizedBookmark[]> => viewerRef.current?.recognizeBookmarks(options) || [], [])
+  const writeLargeBookmarks = useCallback(async (items: PdfBookmark[]) => {
+    if (!viewerDocument) return
+    await runRangeTransition(async session => {
+      const convert = async (item: PdfBookmark): Promise<LargePdfBookmark> => {
+        const { title, pageIndex, url, color, bold, italic, open } = item
+        const result: LargePdfBookmark = { title, pageIndex, url, color, bold, italic, open }
+        if (pageIndex !== undefined && pageIndex >= 0 && pageIndex < viewerDocument.numPages &&
+            (item.position !== undefined || item.horizontalPosition !== undefined)) {
+          const page = await viewerDocument.getPage(pageIndex + 1)
+          const view = page.getViewport({ scale: 1 })
+          const [x, y] = view.convertToPdfPoint((item.horizontalPosition || 0) * view.width, (item.position || 0) * view.height)
+          result.left = x
+          result.top = y
+        }
+        if (item.children.length) {
+          result.children = []
+          for (const child of item.children) result.children.push(await convert(child))
+        }
+        return result
+      }
+      const bookmarks: LargePdfBookmark[] = []
+      for (const item of items) bookmarks.push(await convert(item))
+      await materializeRange(session, 'view', { bookmarks })
+      if (activeDocumentIdRef.current !== session.id) return
+      setDialog(null); setBookmarkPanelCollapsed(false); bookmarkAutoCollapsedRef.current = false
+    })
+  }, [materializeRange, runRangeTransition, viewerDocument])
   const writeRecognizedBookmarks = useCallback(async (items: PdfBookmark[], mode: BookmarkWriteMode) => {
+    if (liveSessionRef.current.rangeSource) return writeLargeBookmarks(mode === 'append' ? [...liveSessionRef.current.bookmarks, ...items] : items)
     const written = await mutate((model) => mode === 'append' ? model.appendBookmarks(items) : model.replaceBookmarks(items), mode === 'append' ? '已识别并追加书签；可双击书签修改文字' : '已识别并写入书签；可双击书签修改文字', false)
     if (!written) return
     setDialog(null); setBookmarkPanelCollapsed(false); bookmarkAutoCollapsedRef.current = false
-  }, [mutate])
+  }, [mutate, writeLargeBookmarks])
   const deleteAllBookmarks = useCallback(async () => {
+    if (liveSessionRef.current.rangeSource) return writeLargeBookmarks([])
     const deleted = await mutate((model) => model.deleteAllBookmarks(), '已删除所有书签，可按 Ctrl/⌘Z 撤销', false)
     if (!deleted) return
     setDialog(null); setBookmarkPanelCollapsed(false); bookmarkAutoCollapsedRef.current = false
-  }, [mutate])
+  }, [mutate, writeLargeBookmarks])
   const renameBookmark = useCallback(async (id: string, title: string) => {
+    if (liveSessionRef.current.rangeSource) {
+      const rename = (items: PdfBookmark[]): PdfBookmark[] => items.map(item => ({ ...item, title: item.id === id ? title : item.title, children: rename(item.children) }))
+      return writeLargeBookmarks(rename(liveSessionRef.current.bookmarks))
+    }
     await mutate((model) => model.renameBookmark(id, title), '书签文字已更新', false)
-  }, [mutate])
+  }, [mutate, writeLargeBookmarks])
   const deleteBookmark = useCallback(async (id: string) => {
+    if (liveSessionRef.current.rangeSource) {
+      const remove = (items: PdfBookmark[]): PdfBookmark[] => items.filter(item => item.id !== id).map(item => ({ ...item, children: remove(item.children) }))
+      return writeLargeBookmarks(remove(liveSessionRef.current.bookmarks))
+    }
     await mutate((model) => model.deleteBookmark(id), '已删除书签，可按 Ctrl/⌘Z 撤销', false)
-  }, [mutate])
+  }, [mutate, writeLargeBookmarks])
   const navigateBookmark = useCallback((bookmark: PdfBookmark) => {
     if (bookmark.url) { void window.desktop.openExternalLink(bookmark.url).catch(() => showError(new Error(ui('pdfLink.openFailed')))); return }
     if (bookmark.pageIndex === undefined) return
     clickedBookmarkRef.current = { id: bookmark.id, documentId: activeDocumentIdRef.current, page: bookmark.pageIndex }
     setActiveBookmarkId(bookmark.id)
-    setMarkdownHistoryTarget('pdf'); setCurrentPage(bookmark.pageIndex); viewerRef.current?.focusBookmark(bookmark.pageIndex, bookmark.position, bookmark.title); setStatus(t('bookmark.navigated', { title: bookmark.title, page: bookmark.pageIndex + 1 }))
+    setMarkdownHistoryTarget('pdf'); viewerRef.current?.focusBookmark(bookmark); setStatus(t('bookmark.navigated', { title: bookmark.title, page: bookmark.pageIndex + 1 }))
   }, [showError])
   const receiveReadOnlyBookmarks = useCallback((items: PdfBookmark[]) => {
     const session = sessionsRef.current.get(activeDocumentIdRef.current)
-    if (!session?.encrypted) return
+    if (!session || !session.encrypted && !session.rangeSource) return
     session.bookmarks = items
     setBookmarks(items)
     if (items.length) { setBookmarkPanelCollapsed(false); bookmarkAutoCollapsedRef.current = false }
@@ -1425,7 +1702,7 @@ export default function App() {
       } catch (error) { showError(error); return false }
     } else if (action.tool === 'edit_text' && action.pageTextEdit) {
       const edit = action.pageTextEdit
-      return mutate((modelValue) => modelValue.editPageText(action.pageIndex, edit.region, edit.text, edit.style, Boolean(edit.preserveSourceAppearance), window.desktop.renderPageText), '页面文字已更新；可继续点击当前页其他文本块', true, edit.onFailure)
+      return mutate((modelValue) => modelValue.editPageText(action.pageIndex, edit.region, edit.text, edit.style, Boolean(edit.preserveSourceAppearance), window.desktop.renderPageText, edit.targetRect), 'ui.pageTextUpdatedClickAnotherTextBlockOnThisPage', true, edit.onFailure)
     } else if (action.tool === 'highlight' && action.selection) {
       const annotation = await askAnnotation({ kind: 'highlight', optional: true }, { kind: 'highlight', anchors: action.selection.segments || [{ pageIndex: action.pageIndex, rects: action.selection.rects }] }); if (annotation === null || !originIsActive()) return
       await addSelectionAnnotations('highlight', action.selection, annotation.content, annotation.color, action.pageIndex, annotation.marks)
@@ -1457,7 +1734,7 @@ export default function App() {
   }, [annotations])
   const editAnnotation = useCallback(async (annotation: AnnotationRecord) => {
     if (encrypted) return
-    setModule('annotate'); setToolPanelCollapsed(false); setTool('none')
+    setModule('annotate'); setTool('none')
     const model = modelRef.current, documentId = activeDocumentIdRef.current
     const related = annotation.groupId ? model!.annotations().filter(item => item.groupId === annotation.groupId) : [annotation]
     const value = await askAnnotation({ kind: annotation.kind, annotationId: annotation.id, initial: annotation.content, marks: annotation.marks, initialColor: annotation.color, reply: annotation.reply, optional: true, edit: true }, { kind: annotation.kind, anchors: related.map(item => ({ pageIndex: item.pageIndex, rects: item.rects })) })
@@ -1482,7 +1759,8 @@ export default function App() {
     const model = modelRef.current
     if (!model) throw new Error('请先打开 PDF 文档。')
     const payload = { name: model.fileName, bytes: model.bytes, text: undefined as string | undefined }
-    if (mode === 'text') payload.text = await viewerRef.current?.documentText()
+    try { payload.text = await viewerRef.current?.documentText() }
+    catch (error) { if (mode === 'text') throw error }
     return payload
   }, [])
   const getAutomaticAnnotationContext = useCallback(async (request: AutomaticAnnotationContextRequest, level: number): Promise<AutomaticAnnotationContextResult> => {
@@ -1583,44 +1861,40 @@ export default function App() {
   const consumeAnnotationSuggestionRequest = useCallback((token: number) => {
     setAnnotationSuggestionRequest((current) => current?.token === token ? undefined : current)
   }, [])
-  const performAnnotationDeletion = useCallback((representatives: string[], trackedIds: string[], successMessage: (deleted: number) => string) => {
-    const pending = deletingAnnotationIds.current
-    if (trackedIds.some((id) => pending.has(id))) return
-    trackedIds.forEach((id) => pending.add(id))
-    const model = modelRef.current, documentId = activeDocumentIdRef.current
-    if (!model) { trackedIds.forEach((id) => pending.delete(id)); return }
-    void (async () => {
-      try {
-        await runDocumentOperation(documentId, async () => {
-          let deleted = 0
-          for (const id of representatives) if (await model.deleteAnnotation(id)) deleted += 1
-          if (deleted) syncModel(successMessage(deleted), false, model, documentId)
-        })
-      } catch (error) {
-        showError(error)
-      } finally {
-        trackedIds.forEach((id) => pending.delete(id))
-      }
-    })()
-  }, [runDocumentOperation, showError, syncModel])
-  const deleteAnnotation = useCallback((annotation: AnnotationRecord) => {
-    const groupedIds = new Set(annotations.filter((candidate) => annotation.groupId ? candidate.groupId === annotation.groupId : candidate.id === annotation.id).map((candidate) => candidate.id))
-    if (!groupedIds.size) groupedIds.add(annotation.id)
-    if ([...groupedIds].some((id) => deletingAnnotationIds.current.has(id))) return
-    setSelectedAnnotation((current) => current && groupedIds.has(current) ? undefined : current); setSelectedAnnotationIds((current) => current.filter((id) => !groupedIds.has(id))); setFocusedAnnotation((current) => current && groupedIds.has(current) ? undefined : current)
-    performAnnotationDeletion([annotation.id], [...groupedIds], () => '批注已删除，可按 Ctrl/⌘Z 撤销')
-  }, [annotations, performAnnotationDeletion])
   const deleteAnnotations = useCallback((ids: string[]) => {
-    const selected = [...new Set(ids)].flatMap((id) => annotations.find((annotation) => annotation.id === id) || [])
-    const selectedGroups = [...new Map(selected.map((annotation) => {
-      const key = annotation.groupId || annotation.id
-      const trackedIds = annotations.filter((candidate) => annotation.groupId ? candidate.groupId === annotation.groupId : candidate.id === annotation.id).map((candidate) => candidate.id)
-      return [key, { representative: annotation.id, trackedIds }] as const
-    })).values()].filter((group) => !group.trackedIds.some((id) => deletingAnnotationIds.current.has(id)))
-    if (!selectedGroups.length) return
-    setSelectedAnnotation(undefined); setSelectedAnnotationIds([]); setFocusedAnnotation(undefined)
-    performAnnotationDeletion(selectedGroups.map((group) => group.representative), selectedGroups.flatMap((group) => group.trackedIds), (deleted) => `已删除 ${deleted} 条批注，可按 Ctrl/⌘Z 撤销`)
-  }, [annotations, performAnnotationDeletion])
+    const model = modelRef.current, documentId = activeDocumentIdRef.current
+    if (!model || !ids.length) return
+    const requests = deletingAnnotationIds.current
+    const pending = requests.get(documentId) ?? new Set<string>()
+    const selected = new Set(ids.filter(id => !pending.has(id)))
+    const groups = new Set(annotations.flatMap(annotation =>
+      selected.has(annotation.id) && annotation.groupId ? [annotation.groupId] : []))
+    const trackedIds = annotations.filter(({ id, groupId }) => selected.has(id) || groupId && groups.has(groupId)).map(({ id }) => id)
+    if (!trackedIds.length) return
+    trackedIds.forEach(id => pending.add(id))
+    requests.set(documentId, pending)
+    const removed = new Set(trackedIds)
+    setSelectedAnnotation(current => current && removed.has(current) ? undefined : current)
+    setSelectedAnnotationIds(current => current.filter(id => !removed.has(id)))
+    setFocusedAnnotation(current => current && removed.has(current) ? undefined : current)
+    void runDocumentOperation(documentId, async () => {
+      const deleted = await model.deleteAnnotations(trackedIds)
+      // Refresh the source as well as the overlay, including after undo has
+      // reopened a snapshot that contains the native appearance stream.
+      if (deleted) syncModel(deleted === 1 ? 'ui.annotationDeletedPressCtrlZToUndo' : `已删除 ${deleted} 条批注，可按 Ctrl/⌘Z 撤销`, true, model, documentId)
+    }).catch(showError).finally(() => {
+      trackedIds.forEach(id => pending.delete(id))
+      if (!pending.size) requests.delete(documentId)
+    })
+  }, [annotations, runDocumentOperation, showError, syncModel])
+  const deleteAnnotation = useCallback((annotation: AnnotationRecord) => deleteAnnotations([annotation.id]), [deleteAnnotations])
+  const selectAnnotationRange = useCallback((ids: string[]) => {
+    setMarkdownHistoryTarget('pdf')
+    viewerRef.current?.clearSelection()
+    setSelectedAnnotationIds(ids)
+    setSelectedAnnotation(undefined)
+    setFocusedAnnotation(undefined)
+  }, [])
   const recolorAnnotation = useCallback(async (id: string, color: string) => {
     await mutate((model) => model.updateAnnotationColor(id, color), '批注颜色已更新', false)
   }, [mutate])
@@ -1630,7 +1904,7 @@ export default function App() {
   const revealAnnotation = useCallback((id: string) => {
     if (annotationFocusTimer.current !== undefined) window.clearTimeout(annotationFocusTimer.current)
     setFocusedAnnotation(id); setAnnotationFocusToken((value) => value + 1)
-    annotationFocusTimer.current = window.setTimeout(() => { setFocusedAnnotation((current) => current === id ? undefined : current); annotationFocusTimer.current = undefined }, 1050)
+    annotationFocusTimer.current = window.setTimeout(() => { setFocusedAnnotation((current) => current === id ? undefined : current); annotationFocusTimer.current = undefined }, 5500)
   }, [])
   const selectAnnotation = useCallback((annotation: AnnotationRecord, options?: { additive?: boolean; range?: boolean }) => {
     setMarkdownHistoryTarget('pdf')
@@ -1644,7 +1918,7 @@ export default function App() {
       if (options?.additive) { const next = current.includes(annotation.id) ? current.filter((id) => id !== annotation.id) : [...current, annotation.id]; setSelectedAnnotation(next.at(-1)); return next }
       setSelectedAnnotation(annotation.id); return [annotation.id]
     })
-    revealAnnotation(annotation.id); setCurrentPage(annotation.pageIndex)
+    revealAnnotation(annotation.id)
     viewerRef.current?.focusAnnotation(annotation.id, annotation.pageIndex)
   }, [annotations, revealAnnotation])
   const selectPageAnnotation = useCallback((annotation: AnnotationRecord, options?: { additive?: boolean; range?: boolean }) => {
@@ -1717,6 +1991,13 @@ export default function App() {
     } catch (error) { showError(error) }
   }, [showError])
 
+  const copyDocumentName = async () => {
+    try {
+      await window.desktop.copyText(documentName)
+      setStatus('ui.documentNameCopied')
+    } catch (error) { showError(error) }
+  }
+
   const refreshPrinters = useCallback(async () => {
     setPrintersLoading(true); setPrinterError(undefined)
     try { setPrinters(await window.desktop.listPrinters()) }
@@ -1726,31 +2007,180 @@ export default function App() {
 
   useEffect(() => { if (dialog?.type === 'print') void refreshPrinters() }, [dialog?.type, refreshPrinters])
 
-  const printPdf = useCallback(async (pages: number[], options: PrintPdfOptions, printerName: string) => {
-    const model = modelRef.current
-    if (!model || printingRef.current) return
+  const printPdf = useCallback(async (pages: number[], options: PrintPdfOptions, printerName: string, sides: PrintSide[]) => {
+    const session = liveSessionRef.current
+    const model = session.model
+    if ((!model && !session.rangeSource) || printingRef.current) return
     printingRef.current = true; setPrinting(true); setStatus(t('status.preparingPrint', { count: pages.length }))
     try {
-      let printed = true
-      for await (const { data: batchData, batch, index, total } of imposePdfForPrintBatches(model.bytes, pages, options)) {
-        setStatus(total > 1 ? t('status.printBatch', { current: index + 1, total }) : t('status.preparingPrint', { count: pages.length }))
-        const result = await window.desktop.printPdf({ data: window.desktop.platform === 'darwin' ? await rasterizeMacPrintJob(batchData) : batchData, name: model.fileName, printerName, options: batch.options })
-        if (result.status !== 'printed') { printed = false; break }
+      if (model) await alignLegacyInsertions(model)
+      const desktop = window.desktop
+      const settings = { name: session.documentName, printerName, options }
+      const chunks = Array.from({ length: Math.ceil(sides.length / 4) }, (_, index) => sides.slice(index * 4, index * 4 + 4))
+      const send = (pdfs: AsyncIterable<Uint8Array>) => submitPreparedPrint(desktop, settings, chunks.length, pdfs, async (data) => {
+        if (desktop.platform !== 'darwin') return data
+        return rasterizeMacPrintJob(data, options.quality, options.grayscale)
+      })
+      let result
+      if (session.rangeSource) {
+        const source = session.rangeSource
+        if (!viewerDocument) throw new Error('ui.thePrintContentCouldNotBeLoadedPleaseTryAgain')
+        const document = viewerDocument
+        async function* prepareRange() {
+          for (const chunk of chunks) {
+            const selectedPages = [...new Set(chunk.flatMap(side => side.pages))]
+            let data: Uint8Array
+            try { data = await desktop.readLargePdfPages(source.id, selectedPages) }
+            catch (error) {
+              if (!(error instanceof Error) || !error.message.endsWith('pdf.largeSliceLimit')) throw error
+              data = await rasterPrintPages(document, selectedPages, source, options.printAnnotations === true)
+            }
+            const localIndices = new Map(selectedPages.map((page, index) => [page, index]))
+            const localSides = chunk.map(side => ({ ...side, pages: side.pages.map(page => localIndices.get(page)!) }))
+            yield (await createImposedPrintSides(data, localSides, options)).data
+          }
+        }
+        result = await runDocumentOperation(session.id, () => send(prepareRange()))
+      } else {
+        result = await send(imposePrintChunks(model!.bytes, chunks, options))
       }
+      const printed = result.status === 'printed'
       setStatus(printed ? t('status.sentPrint', { count: pages.length }) : ui("ui.printingCanceled"))
     } catch (error) { showError(error) }
     finally { printingRef.current = false; setPrinting(false) }
-  }, [showError])
+  }, [alignLegacyInsertions, runDocumentOperation, showError, viewerDocument])
+
+  const enterLargePage = (page: number, targetModule: 'edit' | 'annotate') => {
+    void runRangeTransition(async session => {
+      const source = session.rangeSource!
+      const total = session.largeEdit?.total ?? session.pageCount
+      if (page < 0 || page >= total) return
+      if (session.id === activeDocumentIdRef.current && session.model) await alignLegacyInsertions(session.model)
+      await stageRangePage(session)
+      if (activeDocumentIdRef.current === session.id) setStatus('pdf.largeProcessing')
+      let size: { width: number; height: number } | undefined
+      if (window.desktop.platform === 'win32') {
+        const task = session.largeEdit ? getRangeDocument(source, window.desktop.readPdfRange, () => undefined, session.password) : undefined
+        try {
+          const document = task ? await task.promise : viewerDocument
+          const viewport = (await document?.getPage(page + 1))?.getViewport({ scale: 1 })
+          if (viewport) size = { width: viewport.width, height: viewport.height }
+        } finally { if (task) await task.destroy().catch(() => undefined) }
+      }
+      const extracted = await window.desktop.beginLargePdfEdit(source.id, page, size)
+      let pageBackdrop: string | undefined
+      if (extracted.edit.overlay && size) {
+        const canvas = document.createElement('canvas')
+        const scale = canvasOutputScale(size.width, size.height, 2, 4_000_000)
+        canvas.width = Math.max(1, Math.floor(size.width * scale))
+        canvas.height = Math.max(1, Math.floor(size.height * scale))
+        try {
+          await paintNativePdfPage(source, page, canvas)
+          pageBackdrop = canvas.toDataURL('image/jpeg', .9)
+        } finally { canvas.width = canvas.height = 0 }
+      }
+      const model = await PdfDocumentModel.load(extracted.data, undefined, session.documentName)
+      const next: DocumentSession = { ...session, model, data: model.bytes, largeEdit: { ...extracted.edit, total }, pageBackdrop,
+        module: targetModule, tool: session.module === targetModule ? session.tool : 'none', pageCount: 1, currentPage: 0,
+        readingPosition: { ...session.readingPosition, page, offset: session.largeEdit || page !== session.currentPage ? 0 : session.readingPosition.offset },
+        annotations: model.annotations(), textObjects: viewerTextObjects(model), imageObjects: model.images(),
+        selection: undefined, selectedAnnotation: undefined, canUndo: false, canRedo: false,
+        status: 'pdf.largeWorkspace' }
+      publishSession(next)
+      if (activeDocumentIdRef.current === session.id) activateSession(next)
+    })
+  }
+  const goDocumentPage = (page: number) => {
+    const edit = liveSessionRef.current.largeEdit
+    if (edit) {
+      if (page !== edit.page) enterLargePage(page, module === 'annotate' ? 'annotate' : 'edit')
+    } else { setCurrentPage(page); viewerRef.current?.goToPage(page) }
+  }
+  const showFullRangeDialog = (type: 'print' | 'manage_pages') => {
+    if (!liveSessionRef.current.largeEdit) { setDialog({ type }); return }
+    void runRangeTransition(async session => {
+      await materializeRange(session, 'view')
+      if (activeDocumentIdRef.current === session.id) setDialog({ type })
+    })
+  }
+  const applyStoryboard = async (pages: number[], rotations: Record<number, number>, blanks: BlankPages, splitAt: number[]) => {
+    const { id, model, rangeSource, pageCount, documentName } = liveSessionRef.current
+    const changed = pages.length !== pageCount || pages.some((page, index) => page !== index || rotations[page])
+    const change = { pages, rotations, blanks }
+    const finish = (outputs: string[]) => {
+      if (activeDocumentIdRef.current !== id) return
+      setDialog(null)
+      setStatus(t('page.splitSaved', { count: outputs.length, path: outputs[0] }))
+    }
+    if (!splitAt.length) {
+      setDialog(null)
+      if (rangeSource) await runRangeTransition(session => materializeRange(session, session.module, change))
+      else await mutate(current => current.arrangePages(pages, rotations, blanks), '页面已调整；可保存 PDF 以保留修改')
+      return
+    }
+    if (rangeSource) {
+      await runRangeTransition(async session => {
+        await stageRangePage(session)
+        const outputs = await window.desktop.writeLargePdf({ ...change, sourceId: session.rangeSource!.id, sourceName: documentName, splitAt })
+        if (!outputs) return
+        if (changed) await materializeRange(session, session.module, change)
+        finish(outputs)
+      })
+      return
+    }
+    if (!model) return
+    try {
+      await runDocumentOperation(id, async () => {
+        if (sessionsRef.current.get(id)?.model !== model) return
+        const arranged = await PdfDocumentModel.load(model.bytes)
+        await arranged.arrangePages(pages, rotations, blanks)
+        const boundaries = [0, ...splitAt, pages.length]
+        const parts = []
+        for (let index = 0; index < boundaries.length - 1; index++) {
+          const group = Array.from({ length: boundaries[index + 1] - boundaries[index] }, (_, offset) => boundaries[index] + offset)
+          parts.push({ pageNumber: index + 1, data: await arranged.pageSubset(group, true) })
+        }
+        const outputs = await window.desktop.exportPages({ format: 'pdf', split: true, sourceName: model.fileName, pages: parts })
+        if (!outputs) return
+        if (changed) {
+          await model.arrangePages(pages, rotations, blanks)
+          syncModel('页面已调整；可保存 PDF 以保留修改', true, model, id)
+        }
+        finish(outputs)
+      })
+    } catch (error) { if (activeDocumentIdRef.current === id) showError(error) }
+  }
+  const selectModule = (value: ModuleKey) => {
+    if (encrypted && value !== 'view') return
+    setBookmarkHasPriority(false)
+    if (value === module) {
+      saveSidebarCollapsed(value, !toolPanelCollapsed)
+      return
+    }
+    if (rangeSource) {
+      if (value === 'edit' || value === 'annotate') {
+        if (!liveSessionRef.current.largeEdit) { enterLargePage(currentPage, value); return }
+      } else if (liveSessionRef.current.largeEdit) {
+        void runRangeTransition(session => materializeRange(session, value))
+        return
+      }
+    }
+    setModule(value)
+    setTool('none')
+    setStatus(markdown && markdownView === 'source' ? ui('text.selectFirst') : value === 'annotate' ? '批注模式：按字符精准框选文字；右键可复制或添加批注' : '可直接按字符框选 PDF 文字，按 Ctrl+C 或右键复制')
+  }
+  const activeRangeEdit = liveSessionRef.current.largeEdit
+  const visiblePage = activeRangeEdit?.page ?? currentPage
+  const totalPages = activeRangeEdit?.total ?? pageCount
 
   useEffect(() => { const handler = (event: KeyboardEvent) => {
     if (isImeCompositionKey(event)) return
     const command = event.ctrlKey || event.metaKey
     const editingText = isTextEntryEvent(event)
     if (event.key === 'Escape' && !editingText) setTool((current) => current === 'explain_image' ? 'none' : current)
-    if (pdfAvailable && event.altKey && !command && !editingText && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && data?.length) {
+    if (pdfAvailable && event.altKey && !command && !editingText && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       event.preventDefault(); setMarkdownHistoryTarget('pdf')
-      const page = Math.max(0, Math.min(pageCount - 1, currentPage + (event.key === 'ArrowLeft' ? -1 : 1)))
-      setCurrentPage(page); viewerRef.current?.goToPage(page)
+      if (!largeBusy) goDocumentPage(Math.max(0, Math.min(totalPages - 1, visiblePage + (event.key === 'ArrowLeft' ? -1 : 1))))
     }
     else if (command && !event.altKey && !event.shiftKey && !editingText && event.key.toLowerCase() === 'f') { event.preventDefault(); openDocumentSearch() }
     else if (pdfAvailable && !editingText && module === 'annotate' && (event.key === 'Delete' || event.key === 'Backspace')) {
@@ -1771,21 +2201,49 @@ export default function App() {
     }
     else if (command && !editingText && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) void redoDocument(); else void undoDocument() }
     else if (command && !editingText && event.key.toLowerCase() === 'y') { event.preventDefault(); void redoDocument() }
-    else if (command && event.key.toLowerCase() === 's') { event.preventDefault(); if (liveSessionRef.current.markdown && (markdownView === 'source' || document.activeElement?.classList.contains('md-source-editor'))) void saveSession(liveSessionRef.current, isTemporaryDocumentPath(liveSessionRef.current.markdown.path), true, false, 'source'); else void savePdf(isTemporaryDocumentPath(liveSessionRef.current.markdown?.path || modelRef.current?.filePath || liveSessionRef.current.filePath)) }
-    else if (command && event.key.toLowerCase() === 'p') { event.preventDefault(); if (pdfAvailable) setDialog({ type: 'print' }) }
+    else if (command && event.key.toLowerCase() === 's') { event.preventDefault(); if (largeBusy) return; if (liveSessionRef.current.markdown && (markdownView === 'source' || document.activeElement?.classList.contains('md-source-editor'))) void saveSession(liveSessionRef.current, isTemporaryDocumentPath(liveSessionRef.current.markdown.path), true, false, 'source'); else void savePdf(!liveSessionRef.current.rangeSource && isTemporaryDocumentPath(liveSessionRef.current.markdown?.path || modelRef.current?.filePath || liveSessionRef.current.filePath)) }
+    else if (command && event.key.toLowerCase() === 'p') { event.preventDefault(); if (pdfAvailable && !readOnlyPdf && !largeBusy) showFullRangeDialog('print') }
     else if (pdfAvailable && command && event.key.toLowerCase() === 'c' && selection?.text) {
-      if (editingText) return
+      // A native text selection can coexist with the custom PDF selection.
+      if (editingText || window.getSelection()?.isCollapsed === false) return
       event.preventDefault(); void copyText(selection.text, true)
     }
-  }; window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler) }, [copyText, currentPage, data, deleteAnnotations, handleCanvasAction, markdownView, module, openDocumentSearch, pageCount, pdfAvailable, redoDocument, savePdf, saveSession, selectedAnnotationIds, selection, undoDocument])
+  }; window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler) }, [copyText, currentPage, goDocumentPage, showFullRangeDialog, visiblePage, totalPages, largeBusy, deleteAnnotations, handleCanvasAction, markdownView, module, openDocumentSearch, pageCount, pdfAvailable, readOnlyPdf, redoDocument, savePdf, saveSession, selectedAnnotationIds, selection, undoDocument])
 
   const exportPages = useCallback(async (selectedPages: number[]) => {
-    const model = modelRef.current; if (!model) return
+    const session = liveSessionRef.current
+    const model = session.model
+    if (session.rangeSource && viewerDocument) {
+      const sourceId = session.rangeSource.id
+      try {
+        await runDocumentOperation(session.id, async () => {
+          setStatus('pdf.largeProcessing')
+          if (exportFormat === 'pdf' || exportFormat === 'eps') {
+            const outputs = await window.desktop.writeLargePdf({ sourceId, pages: selectedPages, format: exportFormat, separate: pdfExportMode === 'separate' })
+            setStatus(outputs?.length ? t('pdf.largeSaved', { path: outputs[0] }) : ui('ui.cancel'))
+            return
+          }
+          const token = await window.desktop.beginLargeRasterExport(sourceId, exportFormat, selectedPages)
+          if (!token) { setStatus(ui('ui.cancel')); return }
+          try {
+            let output = ''
+            for (const index of selectedPages) {
+              const page = await renderExportPage(viewerDocument, index + 1, exportFormat, exportDpi, session.rangeSource)
+              output = await window.desktop.writeLargeRasterPage(token, page)
+            }
+            setStatus(t('pdf.largeSaved', { path: output }))
+          } finally { await window.desktop.closeLargeRasterExport(token).catch(() => undefined) }
+        })
+      } catch (error) { showError(error) }
+      return
+    }
+    if (!model) return
     try {
+      await alignLegacyInsertions(model)
       setStatus(`正在准备导出 ${selectedPages.length} 页…`)
       if (exportFormat === 'pdf') {
         if (pdfExportMode === 'combined') {
-          const bytes = selectedPages.length === model.pageCount ? model.bytes : await model.pageSubset(selectedPages)
+          const bytes = selectedPages.length === model.pageCount ? (await model.prepareSave()).data : await model.pageSubset(selectedPages)
           const path = await window.desktop.savePdf({ data: bytes, saveAs: true })
           setStatus(path ? `已合并导出 ${selectedPages.length} 页 PDF · ${path}` : '已取消导出')
         } else {
@@ -1801,37 +2259,29 @@ export default function App() {
       const outputs = await window.desktop.exportPages({ format: exportFormat, pages, sourceName: model.fileName })
       if (outputs) setStatus(`已导出 ${outputs.length} 个文件 · ${outputs[0]}`); else setStatus('已取消导出')
     } catch (error) { showError(error) }
-  }, [exportDpi, exportFormat, pdfExportMode, showError])
+  }, [alignLegacyInsertions, exportDpi, exportFormat, pdfExportMode, runDocumentOperation, showError, viewerDocument])
 
-  const selectModule = (value: ModuleKey) => {
-    if (encrypted && value !== 'view') { setStatus('加密 PDF 当前以只读模式打开，仅支持阅读、翻页和缩放'); return }
-    if (value === module) {
-      if (toolPanelCollapsed && value === 'annotate' && bookmarks.length && !annotationPanelCollapsed && !bookmarkPanelCollapsed && window.innerWidth < 1240) { setBookmarkPanelCollapsed(true); bookmarkAutoCollapsedRef.current = true }
-      setToolPanelCollapsed((collapsed) => !collapsed)
-      return
-    }
-    setModule(value)
-    setToolPanelCollapsed(false)
-    if (value === 'annotate' && bookmarks.length && !annotationPanelCollapsed && window.innerWidth < 1240) { setBookmarkPanelCollapsed(true); bookmarkAutoCollapsedRef.current = true }
-    else if (value !== 'annotate' && bookmarkAutoCollapsedRef.current) { setBookmarkPanelCollapsed(false); bookmarkAutoCollapsedRef.current = false }
-    setTool('none')
-    setStatus(markdown && markdownView === 'source' ? ui('text.selectFirst') : value === 'annotate' ? '批注模式：按字符精准框选文字；右键可复制或添加批注' : '可直接按字符框选 PDF 文字，按 Ctrl+C 或右键复制')
-  }
   const toggleBookmarkPanel = () => {
-    if (bookmarkPanelCollapsed) {
-      if (module === 'annotate' && !annotationPanelCollapsed && window.innerWidth < 1240) setToolPanelCollapsed(true)
-      setBookmarkPanelCollapsed(false); bookmarkAutoCollapsedRef.current = false
-    } else setBookmarkPanelCollapsed(true)
+    setBookmarkHasPriority(bookmarkPanelCollapsed)
+    setBookmarkPanelCollapsed(!bookmarkPanelCollapsed)
+    bookmarkAutoCollapsedRef.current = false
   }
   useEffect(() => {
-    if (module === 'annotate' && bookmarks.length && !annotationPanelCollapsed && window.innerWidth < 1240 && !bookmarkPanelCollapsed) { setBookmarkPanelCollapsed(true); bookmarkAutoCollapsedRef.current = true }
-  }, [annotationPanelCollapsed, bookmarks.length, module])
+    if (bookmarkNeedsRoom && !toolPanelCollapsed) {
+      if (!bookmarkPanelCollapsed) { setBookmarkPanelCollapsed(true); bookmarkAutoCollapsedRef.current = true }
+    } else if (bookmarkAutoCollapsedRef.current) {
+      setBookmarkPanelCollapsed(false)
+      bookmarkAutoCollapsedRef.current = false
+    }
+  }, [bookmarkNeedsRoom, bookmarkPanelCollapsed, toolPanelCollapsed])
 
   const sourceHistoryActive = Boolean(markdown) && markdownHistoryTarget === 'source'
   const activeSourceHistory = markdownHistories.current.get(activeDocumentId)
   const historyCanUndo = sourceHistoryActive ? !markdownComposing && Boolean(activeSourceHistory?.past.length) : canUndo
   const historyCanRedo = sourceHistoryActive ? !markdownComposing && Boolean(activeSourceHistory?.future.length) : canRedo
-  const quickSaveDirty = markdown ? sourceDirty(markdown) : dirty
+  const legacyAnnotationText = useMemo(() => modelRef.current?.hasLegacyAnnotationRichText(), [activeDocumentId, annotations, data])
+  const canSavePdf = dirty || Boolean(legacyAnnotationText)
+  const quickSaveDirty = markdown ? sourceDirty(markdown) : canSavePdf
   const temporaryDocument = hasDocument && isTemporaryDocumentPath(liveSessionRef.current.markdown?.path || modelRef.current?.filePath || liveSessionRef.current.filePath)
   const insightTitle = insight?.kind === 'abbreviation' ? ui('ui.abbreviationLookup') : insight?.kind === 'visual' ? ui("ui.figuresTables") : insight?.kind === 'citation' ? ui("ui.citationLinks") : ui("ui.grammarResults")
 
@@ -1864,7 +2314,7 @@ export default function App() {
     if (existing) { activateSession(existing); return }
     const model = await createPracticeDocument(interfaceLanguage)
     sessionsRef.current.set(activeDocumentIdRef.current, liveSessionRef.current)
-    const replaceBlank = !liveSessionRef.current.data?.length && tabsSnapshotRef.current.documents.length === 1
+    const replaceBlank = !sessionSummary(liveSessionRef.current).hasDocument && tabsSnapshotRef.current.documents.length === 1
     const id = replaceBlank ? activeDocumentIdRef.current : nextDocumentId.current++
     const session: DocumentSession = { ...emptySession(id), model, data: model.bytes, documentName: model.fileName, pageCount: model.pageCount, annotations: model.annotations(), bookmarks: model.bookmarks(), textObjects: viewerTextObjects(model), fitPageRequest: nextFitRequest.current++, status: ui('tour.practice') }
     const current = tabsSnapshotRef.current
@@ -1876,8 +2326,7 @@ export default function App() {
     const session = id === activeDocumentIdRef.current ? liveSessionRef.current : id === undefined ? undefined : sessionsRef.current.get(id)
     if (!session) { setGuideOpen(false); return }
     if (session && id !== activeDocumentIdRef.current) { sessionsRef.current.set(activeDocumentIdRef.current, liveSessionRef.current); activateSession(session) }
-    setModule(step.module); setTool(step.tool || 'none'); setToolPanelCollapsed(false)
-    if (step.module === 'annotate') setAnnotationPanelCollapsed(false)
+    setModule(step.module); setTool(step.tool || 'none'); setGuideSidebarModule(step.module)
     if (step.module !== 'view') setBookmarkPanelCollapsed(true)
     if (step.id === 'reading') setBookmarkPanelCollapsed(false)
     if (step.page !== undefined) { setViewMode('single'); const page = Math.min(step.page, Math.max(0, (session?.pageCount || 1) - 1)); setCurrentPage(page); viewerRef.current?.goToPage(page) }
@@ -1897,8 +2346,22 @@ export default function App() {
     }
     if (action === 'save') void saveSession(liveSessionRef.current, true, true, false, liveSessionRef.current.markdown ? 'source' : 'pdf')
   }
-  const documentWorkspace = <section className="document-area">{temporaryDocument && !dismissedTemporaryDocuments.has(activeDocumentId) && <div className="temporary-document-warning"><span aria-hidden="true">!</span><b>{ui("ui.thisFileMayBeInATemporaryFolderSaveIt")}</b><button type="button" onClick={() => setDismissedTemporaryDocuments((current) => new Set(current).add(activeDocumentId))} aria-label={ui("ui.dismissTemporaryFolderNotice")} title={ui("ui.dismissNotice")}>×</button></div>}{hasDocument ? <PdfViewer key={activeDocumentId} ref={viewerRef} readingTools={readingTools} readingRequest={readingRequest?.documentId === activeDocumentId ? readingRequest : undefined} data={data} password={documentPassword} mode={viewMode} activeTool={encrypted ? 'none' : tool} annotations={annotations} focusedAnnotationId={focusedAnnotation} annotationFocusToken={annotationFocusToken} textObjects={textObjects} imageObjects={imageObjects} imageDraft={imageDraft} imageDraftBusy={imagePlacementBusy} editableTextObjects={!encrypted && module === 'edit'} annotationMode={!encrypted && module === 'annotate'} zoom={zoom} fitWidthRequest={fitWidthRequest} fitPageRequest={fitPageRequest} currentPage={currentPage} initialReadingPosition={readingPositionRef.current} onZoomChange={setZoom} onPageChange={setCurrentPage} onReadingPositionChange={handleReadingPositionChange} onDocumentReady={setPageCount} onDocumentBookmarks={encrypted ? receiveReadOnlyBookmarks : undefined} onAction={handleCanvasAction} onSelectionChange={handleSelectionChange} onCopyText={(value) => void copyText(value, true)} translationEnabled={translationEnabled} onTranslateSelection={(value, context) => void requestTranslation(value, translationTarget, context)} onAnnotationMove={(id, dx, dy) => void mutate((model) => model.moveAnnotation(id, dx, dy), '批注位置已更新', false)} onAnnotationReply={replyAnnotation} onAnnotationSelect={selectPageAnnotation} onAnnotationEdit={(annotation) => void editAnnotation(annotation)} onAnnotationColor={(annotation, color) => void recolorAnnotation(annotation.id, color)} onAnnotationDelete={deleteAnnotation} onTextObjectMove={(id, dx, dy) => void mutate((model) => model.moveTextObject(id, dx, dy), '文字位置已更新', false)} onTextObjectResize={(textObject, rect) => void resizeTextObject(textObject, rect)} onTextObjectEdit={(textObject) => void editTextObject(textObject)} onTextObjectDelete={(id) => void deleteTextObject(id)} onImageEdit={(image) => void beginImageEdit(image)} onImageDraftChange={(draft) => { if (!pendingImageDocumentsRef.current.has(activeDocumentIdRef.current)) setImageDraft(draft) }} onImageDraftConfirm={() => void confirmImagePlacement()} onImageDraftCancel={cancelImagePlacement} onImageDraftDelete={() => void deleteImagePlacement()} onError={showError} onInsight={(kind, hits, notice) => setInsight({ kind, hits, notice })} /> : <RecentWelcome recent={recentFiles} onOpen={(path) => void openPath(path)} onChoose={() => void chooseOpen()} onClear={() => void clearRecentFiles()} />}</section>
-  return <div className={`app-shell theme-${preferences.theme} ${isMac ? 'platform-macos' : 'platform-windows'}${isMac && fullScreen ? ' window-fullscreen' : ''}`} style={{ '--app-accent': appAccent, '--theme-accent-on': contrastText(appAccent), '--pdf-paper-background': documentBackground } as CSSProperties} onDragEnter={(event) => {
+  const temporaryNotice = temporaryDocument && !dismissedTemporaryDocuments.has(activeDocumentId) && <div className="temporary-document-warning" role="status"><span aria-hidden="true">!</span><b>{ui("ui.thisFileMayBeInATemporaryFolderSaveIt")}</b><button type="button" onClick={() => setDismissedTemporaryDocuments((current) => new Set(current).add(activeDocumentId))} aria-label={ui("ui.dismissTemporaryFolderNotice")} title={ui("ui.dismissNotice")}>×</button></div>
+  const documentWorkspace = <section className={activeRangeEdit ? 'document-area range-page-editing' : 'document-area'} aria-busy={largeBusy || undefined}>
+    {largeBusy && <div className="large-pdf-busy" role="status">{ui('pdf.largeProcessing')}</div>}
+    {activeRangeEdit && <section className="large-page-notice" aria-labelledby="large-page-notice-title">
+      <div>
+        <h2 id="large-page-notice-title" aria-live="polite">{t('pdf.largePageMode', {
+          page: (visiblePage + 1).toLocaleString(interfaceLanguage),
+          total: totalPages.toLocaleString(interfaceLanguage)
+        })}</h2>
+        <p>{ui('pdf.largePageReason')}{totalPages > 1 && <> <span className="large-page-navigation-hint">{ui('pdf.largePageNavigate')}</span></>}</p>
+        {activeRangeEdit.overlay && <p className="large-page-overlay-hint">{ui('pdf.largeOverlayHint')}</p>}
+      </div>
+      <button type="button" disabled={largeBusy} onClick={() => selectModule('view')}>{ui('pdf.largePageReturn')}</button>
+    </section>}
+    {hasDocument ? <PdfViewer key={activeRangeEdit ? activeDocumentId + ":page:" + activeRangeEdit.page : activeDocumentId + ":full:" + (rangeSource?.id || "")} ref={viewerRef} notice={temporaryNotice} rangeSource={activeRangeEdit ? undefined : rangeSource} pageBackdrop={liveSessionRef.current.pageBackdrop} onRangePassword={requestRangePassword} readingTools={activeRangeEdit ? READING_TOOLS_OFF : readingTools} readingRequest={readingRequest?.documentId === activeDocumentId ? readingRequest : undefined} data={data} password={documentPassword} mode={viewMode} activeTool={readOnlyPdf || largeBusy ? "none" : tool} annotations={annotations} focusedAnnotationId={focusedAnnotation} annotationFocusToken={annotationFocusToken} textObjects={textObjects} imageObjects={imageObjects} imageDraft={imageDraft} imageDraftBusy={imagePlacementBusy} editableTextObjects={!readOnlyPdf && module === 'edit'} annotationMode={!readOnlyPdf && module === 'annotate'} zoom={zoom} fitWidthRequest={fitWidthRequest} fitPageRequest={fitPageRequest} currentPage={currentPage} initialReadingPosition={activeRangeEdit ? { ...readingPositionRef.current, page: 0 } : readingPositionRef.current} onZoomChange={setZoom} onPageChange={setCurrentPage} onReadingPositionChange={handleReadingPositionChange} onDocumentReady={receiveViewerDocument} onDocumentBookmarks={readOnlyPdf || rangeSource && !activeRangeEdit ? receiveReadOnlyBookmarks : undefined} onAction={handleCanvasAction} onSelectionChange={handleSelectionChange} onCopyText={(value) => void copyText(value, true)} translationEnabled={translationEnabled} onTranslateSelection={(value, context) => void requestTranslation(value, translationTarget, context)} onAnnotationMove={(id, dx, dy) => void mutate((model) => model.moveAnnotation(id, dx, dy), '批注位置已更新', false)} onAnnotationReply={replyAnnotation} onAnnotationSelect={selectPageAnnotation} onAnnotationEdit={(annotation) => void editAnnotation(annotation)} onAnnotationColor={(annotation, color) => void recolorAnnotation(annotation.id, color)} onAnnotationDelete={deleteAnnotation} onTextObjectMove={(id, dx, dy) => void mutate((model) => model.moveTextObject(id, dx, dy), '文字位置已更新', false)} onTextObjectResize={(textObject, rect) => void resizeTextObject(textObject, rect)} onTextObjectEdit={(textObject) => void editTextObject(textObject)} onTextObjectDelete={(id) => void deleteTextObject(id)} onImageEdit={(image) => void beginImageEdit(image)} onImageDraftChange={(draft) => { if (!pendingImageDocumentsRef.current.has(activeDocumentIdRef.current)) setImageDraft(draft) }} onImageDraftConfirm={() => void confirmImagePlacement()} onImageDraftCancel={cancelImagePlacement} onImageDraftDelete={() => void deleteImagePlacement()} onError={showError} onInsight={(kind, hits, notice) => setInsight({ kind, hits, notice })} /> : <RecentWelcome recent={recentFiles} accent={appAccent} onOpen={(path) => void openPath(path)} onChoose={() => void chooseOpen()} onClear={() => void clearRecentFiles()} />}</section>
+  return <div className={`app-shell theme-${preferences.theme} ${isMac ? 'platform-macos' : 'platform-windows'}${isMac && fullScreen ? ' window-fullscreen' : ''}`} style={{ '--app-accent': appAccent, '--theme-accent-on': contrastText(appAccent), '--pdf-paper-background': documentBackground, '--titlebar-brand-accent': titlebarAccent(appAccent, preferences.theme) } as CSSProperties} onDragEnter={(event) => {
     if (isExternalFileDrag(event.dataTransfer)) { event.preventDefault(); setDraggingFile(true); return }
     if (!draggingDocumentTab && isDocumentTransferDrag(event.dataTransfer)) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDraggingDocumentTransfer(true) }
   }} onDragOver={(event) => {
@@ -1914,25 +2377,64 @@ export default function App() {
     if (isDocumentPath(file.name)) void openPath(path)
     else setDialog({ type: 'convert_drop', path, name: file.name })
   }}>
-    <header className="titlebar"><div className="titlebar-identity"><div className="brand"><img className="app-logo" src={appLogo} alt="" aria-hidden="true" /><span className="brand-wordmark">PDF<span>uck</span></span></div><DocumentTitle text={`${visibleDocumentName}${dirty ? ui("ui.unsaved") : ''}`} encrypted={encrypted} /></div><div className="titlebar-tools"><div className="file-actions"><button className="open-button" onClick={() => setDialog({ type: 'open_pdf' })}>{ui('md.open')}</button><button className="folder-button" disabled={!hasDocument || Boolean(markdown?.unsaved)} title={ui("ui.showTheCurrentPdfInFinderOrFileExplorer")} aria-label={ui("ui.openFolder")} onClick={() => void openCurrentFolder()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V4h6l2 3h8v2M3 7h6l2 2h10l-2 11H3z" /></svg></button></div><div className="history-controls"><button disabled={!historyCanUndo} title={`${ui("ui.undo")} (${shortcutLabel('undo', window.desktop.platform)})`} aria-label={ui("ui.undo")} onClick={() => void undoDocument()}><HistoryIcon direction="undo"/></button><button disabled={!historyCanRedo} title={`${ui("ui.redo")} (${shortcutLabel('redo', window.desktop.platform)})`} aria-label={ui("ui.redo")} onClick={() => void redoDocument()}><HistoryIcon direction="redo"/></button></div>
-      <div className="page-controls" onPointerDownCapture={() => setMarkdownHistoryTarget('pdf')} onFocusCapture={() => setMarkdownHistoryTarget('pdf')}><button disabled={!pdfAvailable || currentPage <= 0} onClick={() => { const page = currentPage - 1; setCurrentPage(page); viewerRef.current?.goToPage(page) }}>‹</button><div><input disabled={!pdfAvailable} value={hasDocument ? currentPage + 1 : 0} onChange={(event) => { const page = Math.max(0, Math.min(pageCount - 1, Number(event.target.value) - 1)); setCurrentPage(page); viewerRef.current?.goToPage(page) }} /><span>/ {pageCount}</span></div><button disabled={!pdfAvailable || currentPage >= pageCount - 1} onClick={() => { const page = currentPage + 1; setCurrentPage(page); viewerRef.current?.goToPage(page) }}>›</button></div>
-      <div className="zoom-controls"><button disabled={!pdfAvailable} onClick={() => setZoom(Math.max(.25, zoom / 1.15))}>−</button><button className="zoom-value" disabled={!pdfAvailable} onClick={() => activatePageFit('width')}>{Math.round(zoom * 100)}%</button><button disabled={!pdfAvailable} onClick={() => setZoom(Math.min(4, zoom * 1.15))}>＋</button><button className="fit-control" disabled={!pdfAvailable} onClick={() => activatePageFit('width')} title={ui("ui.fitWidth")} aria-label={ui("ui.fitWidth")}><FitIcon mode="width" /></button><button className="fit-control" disabled={!pdfAvailable} onClick={() => activatePageFit('page')} title={ui("ui.fitPage")} aria-label={ui("ui.fitPage")}><FitIcon mode="page" /></button></div>
-      <button type="button" className="new-document-button" disabled={creatingDocument} title={ui('text.new')} aria-label={ui('text.new')} aria-haspopup="dialog" aria-expanded={dialog?.type === 'new_document'} onClick={() => setDialog({ type: 'new_document' })}><NewDocumentIcon /></button>
-      <button className={`quick-save${quickSaveDirty ? ' primary' : ''}`} disabled={!hasDocument || !quickSaveDirty || encrypted} onClick={() => void (markdown ? saveSession(liveSessionRef.current, false, true, false, 'source') : savePdf(false))}>{ui("ui.save")}</button></div>{!isMac && <div className="window-controls"><button className="window-minimize" aria-label={ui("ui.minimizeWindow")} title={ui("ui.minimizeWindow")} onClick={window.desktop.windowMinimize}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6.5h9" /></svg></button><button className={maximized ? 'window-restore' : 'window-maximize'} aria-label={maximized ? ui("ui.restoreWindow") : ui("ui.maximizeWindow")} title={maximized ? ui("ui.restoreWindow") : ui("ui.maximizeWindow")} onClick={window.desktop.windowToggleMaximize}>{maximized ? <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 1.5h7v7M1.5 3.5h7v7h-7z" /></svg> : <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" /></svg>}</button><button className="close window-close" aria-label={ui("ui.close")} title={ui("ui.close")} onClick={closeCurrentWindow}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2 2 8 8M10 2 2 10" /></svg></button></div>}</header>
+    <header className="titlebar"><div className="titlebar-identity"><div className="brand"><img className="app-logo" src={appLogo} alt="" aria-hidden="true" /><TitlebarWordmark /></div><DocumentTitle text={`${visibleDocumentName}${dirty ? ui("ui.unsaved") : ''}`} encrypted={encrypted} onCopy={hasDocument ? () => void copyDocumentName() : undefined} /></div><div className="titlebar-tools"><div className="history-controls" role="group" aria-label={ui("ui.titlebarHistory")}><button disabled={!historyCanUndo} title={`${ui("ui.undo")} (${shortcutLabel('undo', window.desktop.platform)})`} aria-label={ui("ui.undo")} onClick={() => void undoDocument()}><HistoryIcon direction="undo"/></button><button disabled={!historyCanRedo} title={`${ui("ui.redo")} (${shortcutLabel('redo', window.desktop.platform)})`} aria-label={ui("ui.redo")} onClick={() => void redoDocument()}><HistoryIcon direction="redo"/></button></div><div className="file-actions" role="group" aria-label={ui("ui.titlebarFiles")}><button type="button" className="new-document-button" disabled={creatingDocument} title={ui('text.new')} aria-label={ui('text.new')} aria-haspopup="dialog" aria-expanded={dialog?.type === 'new_document'} onClick={() => setDialog({ type: 'new_document' })}><NewDocumentIcon /></button><button type="button" className="open-button" aria-haspopup="dialog" aria-expanded={dialog?.type === 'open_pdf'} onClick={() => setDialog({ type: 'open_pdf' })}>{ui('md.open')}</button><button className="folder-button" disabled={!hasDocument || Boolean(markdown?.unsaved)} title={ui("ui.showTheCurrentPdfInFinderOrFileExplorer")} aria-label={ui("ui.openFolder")} onClick={() => void openCurrentFolder()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V4h6l2 3h8v2M3 7h6l2 2h10l-2 11H3z" /></svg></button><button className={`quick-save${quickSaveDirty ? ' primary' : ''}`} disabled={!hasDocument || !quickSaveDirty || encrypted || largeBusy} onClick={() => void (markdown ? saveSession(liveSessionRef.current, false, true, false, 'source') : savePdf(false))}>{ui("ui.save")}</button></div>
+      <div className="page-controls" role="group" aria-label={ui("ui.page2")} dir="ltr" onPointerDownCapture={() => setMarkdownHistoryTarget('pdf')} onFocusCapture={() => setMarkdownHistoryTarget('pdf')}>
+        <button type="button" title={ui('interaction.previous')} aria-label={ui('interaction.previous')} disabled={!pdfAvailable || largeBusy || visiblePage <= 0} onClick={() => goDocumentPage(visiblePage - 1)}>
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 2.75 4.25 6l3.25 3.25" /></svg>
+        </button>
+        <div>
+          {activeRangeEdit ? <RatioInput aria-label={ui("ui.page2")} min={1} max={totalPages} decimals={0} value={visiblePage + 1} style={{ width: String(totalPages).length + .6 + "ch" }} disabled={!pdfAvailable || largeBusy} onCommit={value => goDocumentPage(value - 1)} /> : <input aria-label={ui("ui.page2")} inputMode="numeric" disabled={!pdfAvailable || largeBusy} value={hasDocument ? currentPage + 1 : 0} style={{ width: `${String(pageCount).length + .4}ch` }} onChange={(event) => { const page = Math.max(0, Math.min(pageCount - 1, Number(event.target.value) - 1)); goDocumentPage(page) }} />}
+          <span className="page-count" aria-hidden="true">/</span><span className="page-count">{totalPages}</span>
+        </div>
+        <button type="button" title={ui('interaction.next')} aria-label={ui('interaction.next')} disabled={!pdfAvailable || largeBusy || visiblePage >= totalPages - 1} onClick={() => goDocumentPage(visiblePage + 1)}>
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.75 7.75 6 4.5 9.25" /></svg>
+        </button>
+      </div>
+      <div className="zoom-controls" role="group" aria-label={ui("ui.scale")}><button title={ui('interaction.zoomOut')} aria-label={ui('interaction.zoomOut')} disabled={!pdfAvailable} onClick={() => setZoom(Math.max(.25, zoom / 1.15))}>−</button><RatioInput key={activeDocumentId} className="zoom-value" aria-label={ui("ui.scale")} value={zoom*100} min={25} max={400} decimals={1} suffix="%" disabled={!pdfAvailable} onCommit={value=>setZoom(value/100)} /><button title={ui('interaction.zoomIn')} aria-label={ui('interaction.zoomIn')} disabled={!pdfAvailable} onClick={() => setZoom(Math.min(4, zoom * 1.15))}>＋</button><button className="fit-control" disabled={!pdfAvailable} onClick={() => activatePageFit('width')} title={ui("ui.fitWidth")} aria-label={ui("ui.fitWidth")}><FitIcon mode="width" /></button><button className="fit-control" disabled={!pdfAvailable} onClick={() => activatePageFit('page')} title={ui("ui.fitPage")} aria-label={ui("ui.fitPage")}><FitIcon mode="page" /></button></div></div>{!isMac && <div className="window-controls"><button className="window-minimize" aria-label={ui("ui.minimizeWindow")} title={ui("ui.minimizeWindow")} onClick={window.desktop.windowMinimize}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6.5h9" /></svg></button><button className={maximized ? 'window-restore' : 'window-maximize'} aria-label={maximized ? ui("ui.restoreWindow") : ui("ui.maximizeWindow")} title={maximized ? ui("ui.restoreWindow") : ui("ui.maximizeWindow")} onClick={window.desktop.windowToggleMaximize}>{maximized ? <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 1.5h7v7M1.5 3.5h7v7h-7z" /></svg> : <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" /></svg>}</button><button className="close window-close" aria-label={ui("ui.close")} title={ui("ui.close")} onClick={closeCurrentWindow}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2 2 8 8M10 2 2 10" /></svg></button></div>}</header>
     <WindowManagerBar onRestoreArchive={restoreArchive} snapshot={documentTabs} onFocus={switchDocument} onClose={closeDocument} onReorder={reorderDocuments} onDetach={(id, position) => void detachDocument(id, position)} onBeginTransfer={beginDocumentTransfer} onTabDragStateChange={setDraggingDocumentTab} />
-    <main className="workspace"><div className={`left-dock${toolPanelCollapsed ? ' collapsed' : ''}`}><nav className="nav-rail">{(['view', 'edit', 'annotate', 'save'] as ModuleKey[]).map((key) => <button key={key} disabled={encrypted && key !== 'view'} className={module === key ? 'active' : ''} aria-expanded={module === key ? !toolPanelCollapsed : undefined} aria-label={moduleName(key)} title={moduleTitle(key, encrypted, module, toolPanelCollapsed)} onClick={() => selectModule(key)}><ModuleIcon module={key} /><span className="nav-module-label">{ui(({ view: "ui.navView", edit: "ui.navEdit", annotate: "ui.navAnnotate", save: "ui.navSave" } as const)[key])}</span></button>)}<button type="button" disabled={!pdfAvailable || encrypted || printing} className={dialog?.type === 'print' ? 'active' : ''} aria-label={ui("ui.print")} title={ui("ui.print")} onClick={() => setDialog({ type: 'print' })}><ModuleIcon module="print" /><span className="nav-module-label">{ui("ui.print")}</span></button><button type="button" className="about-trigger" onClick={() => setAboutOpen(true)} title={ui('about.title')}><span aria-hidden="true">ⓘ</span><span>{ui('about.title')}</span><small>v{APP_VERSION}</small></button></nav>
-      <ToolPanel onHide={() => setToolPanelCollapsed(true)} annotationLabHost={annotationLabHost} platform={window.desktop.platform} module={module} activeTool={tool} mode={viewMode} hasDocument={hasDocument} dirty={dirty} readOnly={encrypted} onTool={setTool} onMode={setViewMode} onDeletePages={() => setDialog({ type: 'manage_pages' })} onMergeFiles={() => void mergeFiles()} onAddImage={() => void beginImagePlacement()} onAddShape={(png) => addGeneratedImage(activeDocumentId, png, `${ui("ui.shape")}.png`, 'ui.shapeReadyToPlace', false)} onPageNumbers={openPageNumbers} onWatermark={openWatermarks} ocrWindowState={ocrDocuments.includes(activeDocumentId) ? dialog?.type === 'ocr' ? 'open' : 'minimized' : 'closed'} onOcr={() => { setOcrDocuments(ids => ids.includes(activeDocumentId) ? ids : [...ids, activeDocumentId]); setDialog({ type: 'ocr' }) }} onSave={(as) => void saveSession(liveSessionRef.current, as, true, false, 'pdf')} pdfAvailable={pdfAvailable} sourceType={markdown ? documentType(markdown.path) as 'TXT' | 'Markdown' : undefined} sourceDirty={markdown && sourceDirty(markdown)} onSaveSource={as => void saveSession(liveSessionRef.current, as, true, false, 'source')} onExport={() => setDialog({ type: 'page_selection', purpose: 'export' })} exportFormat={exportFormat} exportDpi={exportDpi} pdfExportMode={pdfExportMode} onExportFormat={setExportFormat} onExportDpi={setExportDpi} onPdfExportMode={setPdfExportMode} searchSource={Boolean(markdown)} onSearch={openDocumentSearch} onRecognizeBookmarks={() => setDialog({ type: 'recognize_bookmarks' })} onVisuals={() => toggleReadingTool('visual')} onAbbreviations={() => toggleReadingTool('abbreviation')} onCitations={() => toggleReadingTool('citation')} citationsEnabled={readingTools.citation} visualsEnabled={readingTools.visual} abbreviationsEnabled={readingTools.abbreviation} onGrammar={() => void viewerRef.current?.checkGrammar()} theme={preferences.theme} accent={appAccent} hasCustomAccent={Boolean(preferences.accent)} documentBackground={documentBackground} hasCustomDocumentBackground={Boolean(preferences.documentBackgrounds[documentBackgroundKey])} onTheme={(theme) => setPreferences((value) => { const next = { ...value, theme }; savePreferences(next); return next })} onAccent={(accent) => setPreferences((value) => { const next = { ...value, accent }; savePreferences(next); return next })} onClearAccent={() => setPreferences((value) => { const { accent: _removed, ...next } = value; savePreferences(next); return next })} onDocumentBackground={(background) => setPreferences((value) => { const next = { ...value, documentBackgrounds: { ...value.documentBackgrounds, [documentBackgroundKey]: background } }; savePreferences(next); return next })} onClearDocumentBackground={() => setPreferences((value) => { const { [documentBackgroundKey]: _removed, ...documentBackgrounds } = value.documentBackgrounds; const next = { ...value, documentBackgrounds }; savePreferences(next); return next })} selection={selection} selectionKey={selection ? `${activeDocumentId}:${selection.segments?.map((segment) => `${segment.pageIndex}:${segment.rects.map((rect) => `${rect.x},${rect.y},${rect.width},${rect.height}`).join(';')}`).join('|') || `${selection.pageIndex}:${selection.rects.map((rect) => `${rect.x},${rect.y},${rect.width},${rect.height}`).join(';')}`}` : undefined} labDocumentKey={modelRef.current?.filePath} documentSessionKey={activeDocumentId} annotationSuggestionsEnabled={annotationSuggestionsEnabled} suggestionRequest={annotationSuggestionRequest} onAnnotationSuggestionRequestConsumed={consumeAnnotationSuggestionRequest} onAnnotationSuggestionsEnabledChange={toggleAnnotationSuggestions} getLabDocument={getLabDocument} onAddAiAnnotation={addAiAnnotation} onAddFullReview={addFullReviewAnnotation} onAddAnnotationSuggestion={addAnnotationSuggestion} onCopy={(content) => void copyAiResponse(content)} /></div>
-      {pdfAvailable && bookmarks.length > 0 && <BookmarkPanel bookmarks={bookmarks} collapsed={bookmarkPanelCollapsed} activeId={activeBookmarkId} readOnly={encrypted} onToggle={toggleBookmarkPanel} onNavigate={navigateBookmark} onEdit={renameBookmark} onDelete={deleteBookmark} />}
+    <main className="workspace"><div className={`left-dock${toolPanelCollapsed ? ' collapsed' : ''}`}><nav className="nav-rail">{(['view', 'edit', 'annotate', 'save'] as ModuleKey[]).map((key) => <button key={key} disabled={largeBusy || readOnlyPdf && key !== 'view' || Boolean(rangeSource && !pdfAvailable && key !== 'view')} className={module === key ? 'active' : ''} aria-expanded={module === key ? !toolPanelCollapsed : undefined} aria-label={moduleName(key)} title={moduleTitle(key, encrypted, module, key === module ? toolPanelCollapsed : sidebarPreferences[key] ?? Boolean(markdown))} onClick={() => selectModule(key)}><ModuleIcon module={key} /><span className="nav-module-label">{ui(({ view: "ui.navView", edit: "ui.navEdit", annotate: "ui.navAnnotate", save: "ui.navSave" } as const)[key])}</span></button>)}<button type="button" disabled={!pdfAvailable || readOnlyPdf || largeBusy || printing} className={dialog?.type === 'print' ? 'active' : ''} aria-label={ui("ui.print")} title={ui("ui.print")} onClick={() => showFullRangeDialog('print')}><ModuleIcon module="print" /><span className="nav-module-label">{ui("ui.print")}</span></button><MemoryMonitor savedTabs={savedBackgroundTabs.length} onCloseTabs={closeSavedBackgroundTabs} /><button type="button" className="about-trigger" onClick={() => setAboutOpen(true)} title={ui('about.title')}><span aria-hidden="true">ⓘ</span><span>{ui('about.title')}</span><small>v{APP_VERSION}</small></button></nav>
+      <ToolPanel onDocumentInfo={() => setDialog({ type: 'document_info' })} onMemo={() => changeMemo({ open: !memo.open })} memoOpen={memo.open} onCacheSettings={() => setDialog({ type: 'cache_settings' })} onHide={() => saveSidebarCollapsed(module, true)} annotationLabHost={annotationLabHost} platform={window.desktop.platform} module={module} activeTool={tool} mode={viewMode} hasDocument={hasDocument} dirty={canSavePdf} readOnly={readOnlyPdf} largePdf={Boolean(rangeSource)} overlayEdit={Boolean(liveSessionRef.current.largeEdit?.overlay)} onTool={setTool} onMode={setViewMode} onDeletePages={() => showFullRangeDialog('manage_pages')} onMergeFiles={() => void mergeFiles()} onAddImage={() => void beginImagePlacement()} onAddShape={(png) => addGeneratedImage(activeDocumentId, png, `${ui("ui.shape")}.png`, 'ui.shapeReadyToPlace', false)} onPageNumbers={openPageNumbers} onWatermark={openWatermarks} ocrWindowState={ocrDocuments.includes(activeDocumentId) ? dialog?.type === 'ocr' ? 'open' : 'minimized' : 'closed'} onOcr={() => { setOcrDocuments(ids => ids.includes(activeDocumentId) ? ids : [...ids, activeDocumentId]); setDialog({ type: 'ocr' }) }} onSave={(as) => void saveSession(liveSessionRef.current, as, true, false, 'pdf')} pdfAvailable={pdfAvailable && !largeBusy} sourceType={markdown ? documentType(markdown.path) as 'TXT' | 'Markdown' : undefined} sourceDirty={markdown && sourceDirty(markdown)} onSaveSource={as => void saveSession(liveSessionRef.current, as, true, false, 'source')} onExport={() => setDialog({ type: 'page_selection', purpose: 'export' })} exportFormat={exportFormat} exportDpi={exportDpi} pdfExportMode={pdfExportMode} onExportFormat={setExportFormat} onExportDpi={setExportDpi} onPdfExportMode={setPdfExportMode} searchSource={Boolean(markdown)} onSearch={openDocumentSearch} onRecognizeBookmarks={() => setDialog({ type: 'recognize_bookmarks' })} onVisuals={() => toggleReadingTool('visual')} onAbbreviations={() => toggleReadingTool('abbreviation')} onCitations={() => toggleReadingTool('citation')} citationsEnabled={readingTools.citation} visualsEnabled={readingTools.visual} abbreviationsEnabled={readingTools.abbreviation} onGrammar={() => void viewerRef.current?.checkGrammar()} theme={preferences.theme} accent={appAccent} hasCustomAccent={Boolean(preferences.accent)} documentBackground={documentBackground} hasCustomDocumentBackground={Boolean(preferences.documentBackgrounds[documentBackgroundKey])} onTheme={(theme) => setPreferences((value) => { const next = { ...value, theme }; savePreferences(next); return next })} onAccent={(accent) => setPreferences((value) => { const next = { ...value, accent }; savePreferences(next); return next })} onClearAccent={() => setPreferences((value) => { const { accent: _removed, ...next } = value; savePreferences(next); return next })} onDocumentBackground={(background) => setPreferences((value) => { const next = { ...value, documentBackgrounds: { ...value.documentBackgrounds, [documentBackgroundKey]: background } }; savePreferences(next); return next })} onClearDocumentBackground={() => setPreferences((value) => { const { [documentBackgroundKey]: _removed, ...documentBackgrounds } = value.documentBackgrounds; const next = { ...value, documentBackgrounds }; savePreferences(next); return next })} selection={selection} selectionKey={selection ? `${activeDocumentId}:${selection.segments?.map((segment) => `${segment.pageIndex}:${segment.rects.map((rect) => `${rect.x},${rect.y},${rect.width},${rect.height}`).join(';')}`).join('|') || `${selection.pageIndex}:${selection.rects.map((rect) => `${rect.x},${rect.y},${rect.width},${rect.height}`).join(';')}`}` : undefined} labDocumentKey={modelRef.current?.filePath || liveSessionRef.current.filePath} documentSessionKey={activeDocumentId} annotationSuggestionsEnabled={annotationSuggestionsEnabled} suggestionRequest={annotationSuggestionRequest} onAnnotationSuggestionRequestConsumed={consumeAnnotationSuggestionRequest} onAnnotationSuggestionsEnabledChange={toggleAnnotationSuggestions} getLabDocument={getLabDocument} onAddAiAnnotation={addAiAnnotation} onAddFullReview={addFullReviewAnnotation} onAddAnnotationSuggestion={addAnnotationSuggestion} onCopy={(content) => void copyAiResponse(content)} /></div>
+      {pdfAvailable && !activeRangeEdit && bookmarks.length > 0 && <BookmarkPanel bookmarks={bookmarks} collapsed={bookmarkPanelCollapsed} activeId={activeBookmarkId} readOnly={readOnlyPdf} onToggle={toggleBookmarkPanel} onNavigate={navigateBookmark} onEdit={renameBookmark} onDelete={deleteBookmark} />}
       {markdown ? <MarkdownWorkspace ref={markdownWorkspaceRef} key={activeDocumentId} onSearchPdf={() => viewerRef.current?.openSearch()} onClosePdfSearch={() => viewerRef.current?.closeSearch()} document={markdown} background={documentBackground} foreground={contrastText(documentBackground, true)} onViewChange={setMarkdownView} onSelection={selectSourceRange} onEncoding={changeSourceEncoding} rendering={markdownRendering} error={markdownError ? ui('md.error') : undefined} onChange={changeMarkdown} onHistory={sourceHistory} onHistoryTarget={setMarkdownHistoryTarget} historyTarget={markdownHistoryTarget} selectionRequest={markdownSelection} pdfMode={viewMode} pdfPageCount={pageCount} pdfPage={currentPage} onPdfNavigate={(page, offset) => viewerRef.current?.goToPage(page, offset)} onCompositionChange={setMarkdownComposing} onSaveSource={as => void saveSession(liveSessionRef.current, as, true, false, 'source')} onSavePdf={() => void saveSession(liveSessionRef.current, true, true, false, 'pdf')} onRefresh={() => void refreshMarkdown(activeDocumentId, true)}>{documentWorkspace}</MarkdownWorkspace> : documentWorkspace}
-      {module === 'annotate' && pdfAvailable && <AnnotationPanel focusToken={annotationFocusToken} collapsed={annotationPanelCollapsed} annotationAuthor={preferences.annotationAuthor} showAnnotationAuthors={preferences.showAnnotationAuthors} theme={preferences.theme} accent={appAccent} onAuthorSettings={(annotationAuthor, showAnnotationAuthors) => setPreferences((value) => { const next = { ...value, annotationAuthor, showAnnotationAuthors }; savePreferences(next); return next })} onToggle={() => setAnnotationPanelCollapsed((value) => !value)} annotations={annotations} selectedId={selectedAnnotation} selectedIds={selectedAnnotationIds} onSelect={selectAnnotation} onEdit={editAnnotation} onReply={replyAnnotation} onDelete={deleteAnnotations} />}
-    </main><footer><span dir="auto">{visibleStatus}</span><span className="copyright">© 2026 github@leyuwei</span><span className={markdown ? 'text-document-statistics' : undefined} title={markdown ? ui('text.countHint') : undefined}>{markdown ? <><b>{t('text.words', { count: sourceWords.toLocaleString() })}</b><b>{t('text.selectedWords', { count: selectedSourceWords.toLocaleString() })}</b><b>{(markdown.encoding || 'utf-8').toUpperCase()}</b></> : selection?.text ? <><b className="pdf-selection-count" title={ui('text.countHint')}>{t('guide.selectionCount', { count: pdfSelectionWords.toLocaleString() })}</b><span dir="auto">{ui('ui.selected3')}{selection.text.slice(0, 45)}{selection.text.length > 45 ? '…' : ''}</span></> : hasDocument ? t('footer.page', { pages: pageCount, page: currentPage + 1 }) : ui("ui.noDocumentOpen")}</span></footer>
+      {module === 'annotate' && pdfAvailable && <AnnotationPanel pageOffset={activeRangeEdit?.page} focusToken={annotationFocusToken} collapsed={annotationPanelCollapsed} annotationAuthor={preferences.annotationAuthor} showAnnotationAuthors={preferences.showAnnotationAuthors} showAnnotationDates={preferences.showAnnotationDates} theme={preferences.theme} accent={appAccent} onAuthorSettings={(annotationAuthor, showAnnotationAuthors, showAnnotationDates) => setPreferences((value) => { const next = { ...value, annotationAuthor, showAnnotationAuthors, showAnnotationDates }; savePreferences(next); return next })} onToggle={() => saveSidebarCollapsed('annotationList', !annotationPanelCollapsed)} annotations={annotations} selectedId={selectedAnnotation} selectedIds={selectedAnnotationIds} onSelectRange={selectAnnotationRange} onSelect={selectAnnotation} onEdit={editAnnotation} onReply={replyAnnotation} onDelete={deleteAnnotations} />}
+    </main><footer><span dir="auto">{visibleStatus}</span><span className="copyright">© 2026 github@leyuwei</span><span className={markdown ? 'text-document-statistics' : 'pdf-document-statistics'} title={markdown ? ui('text.countHint') : undefined}>{markdown ? <><b>{t('text.words', { count: sourceWords.toLocaleString() })}</b><b>{t('text.selectedWords', { count: selectedSourceWords.toLocaleString() })}</b><b>{(markdown.encoding || 'utf-8').toUpperCase()}</b></> : hasDocument ? <>{selection?.text && <span className="pdf-selection-statistics"><b className="pdf-selection-count" title={ui('text.countHint')}>{t('guide.selectionCount', { count: pdfSelectionWords.toLocaleString() })}</b><span className="pdf-selected-text" dir="auto">{ui('ui.selected3')}{selection.text.slice(0, 45)}{selection.text.length > 45 ? '…' : ''}</span></span>}<span className="pdf-page-information" dir="auto">{t('footer.page', { pages: totalPages, page: visiblePage + 1 })}</span></> : ui("ui.noDocumentOpen")}</span></footer>
     {draggingFile && <div className="drop-overlay"><div><b>{ui('md.drop')}</b><span>{hasDocument ? ui("ui.aNewDocumentTabWillOpenInThisWindow") : ui("ui.theDocumentWillOpenInThisTab")}</span></div></div>}
     {draggingDocumentTransfer && <div className="document-transfer-overlay"><div><b>{ui("ui.dropToMoveIntoDocumentTabs")}</b><span>{ui("ui.theCurrentPdfWillReturnHereFromItsSeparateWindow")}</span></div></div>}
     {dialog?.type === 'annotation' && <AnnotationDialog key={dialog.value.annotationId || 'new'} aiSuggestionsEnabled={annotationSuggestionsEnabled} state={dialog.value} onSuggestionEnd={endAnnotationSuggestion} onSuggest={(value, editor) => { const annotation = modelRef.current?.annotations().find(item => item.id === dialog.value.annotationId); if (annotation) requestAnnotationSuggestion({ ...annotation, content: value.content }, editor) }} onCancel={() => { const resolve = annotationResolve.current; annotationResolve.current = undefined; setDialog(null); resolve?.(null) }} onSubmit={(value) => { const resolve = annotationResolve.current; annotationResolve.current = undefined; setDialog(null); resolve?.(value) }} />}
     {dialog?.type === 'text' && <TextDialog initial={dialog.initial} edit={dialog.edit} onCancel={() => { setDialog(null); textResolve.current?.(null) }} onSubmit={(value) => { setDialog(null); textResolve.current?.(value) }} />}
+    {memoKey && memo.open && <DocumentMemo key={memoKey} storageKey={memoKey} text={memo.text} onChange={text => changeMemo({ text })} onClose={() => changeMemo({ open: false })} />}
+    {dialog?.type === 'document_info' && <DocumentInfo key={activeDocumentId} model={rangeSource ? undefined : modelRef.current} viewer={activeRangeEdit ? undefined : viewerDocument}
+      filename={markdown ? modelRef.current?.fileName || documentName : documentName} bytes={rangeSource?.length || data?.byteLength}
+      pages={pageCount} encrypted={encrypted} security={security}
+      canProtect={!rangeSource && !!data} onClose={() => setDialog(null)} onSave={async (changes, fonts, protection) => {
+        const session = liveSessionRef.current
+        if (protection || fonts.remove.length) {
+          await runDocumentOperation(session.id, async () => {
+            if (!session.data) throw new Error('info.invalid')
+            let bytes = session.model?.bytes || session.data
+            if (session.model && (Object.keys(changes).length || fonts.remove.length || fonts.add.length)) {
+              const copy = await PdfDocumentModel.load(bytes)
+              await copy.updateDocumentInfo(changes, fonts)
+              bytes = (await copy.prepareSave(preferences.annotationAuthor)).data
+            }
+            const result = await window.desktop.savePdf({data:bytes,currentPath:session.model?.filePath || session.filePath,saveAs:true,copyOnly:true,protection})
+            if (result.status === 'save-as-required') throw new Error('info.copyOnly')
+            if (result.status === 'saved' && activeDocumentIdRef.current === session.id) {
+              setStatus(`已保存 · ${result.path}`)
+              setDialog(current => current?.type === 'document_info' ? null : current)
+            }
+          })
+          return
+        }
+        if (!await mutate(model => model.updateDocumentInfo(changes,fonts), ui('info.title'), false)) return
+        if (await saveSession(session, false, true, false, 'pdf')) setDialog(current => current?.type === 'document_info' ? null : current)
+      }} />}
+    {dialog?.type === 'cache_settings' && <CacheSettings onClose={() => setDialog(null)} onResetDocumentPreferences={resetDocumentPreferences} />}
     {translationTask && <TranslationDialog sourceDocument={Boolean(translationTask.sourceTarget)} source={translationTask.source} target={AI_LANGUAGE_NAMES[translationTask.target]} result={translationTask.result} busy={translationTask.busy} adding={translationTask.adding} error={translationTask.error} recovery={Boolean(translationTask.progress?.recovery)} onCancel={closeTranslation} onRetry={() => void requestTranslation(translationTask.selection, translationTask.target, translationTask.context, translationTask.sourceTarget)} onAdd={() => void addTranslationHighlight()} />}
+    <ButtonHints/>
     <ResourceDownloadDialog/>
-    {guideOpen && <FeatureGuide ready={windowDocumentReady} onStart={openGuidePractice} onStep={showGuideStep} onAction={performGuideAction} onClose={() => { markGuideSeen(APP_VERSION); setGuideOpen(false) }} />}
+    <AppUpdateDownload/>
+    {guideOpen && <FeatureGuide ready={windowDocumentReady} onStart={openGuidePractice} onStep={showGuideStep} onAction={performGuideAction} onClose={() => { markGuideSeen(); setGuideOpen(false) }} />}
     {aboutOpen && <AboutDialog version={APP_VERSION} onClose={() => setAboutOpen(false)} onGuide={() => { setAboutOpen(false); setGuideOpen(true) }} />}
     {security && (security.encrypted || security.signatures.length > 0) && <PdfSecurityNotice security={security} busy={securityConversionBusy} onForceEditableCopy={() => void forceEditableCopy()} />}
     {documentTabs.documents.filter(({ id }) => ocrDocuments.includes(id)).map(({ id }) => <OcrDialog key={id} hidden={id !== activeDocumentId || dialog?.type !== 'ocr'} pageCount={id === activeDocumentId ? pageCount : sessionsRef.current.get(id)?.pageCount || 0} currentPage={id === activeDocumentId ? currentPage : sessionsRef.current.get(id)?.currentPage || 0} onMinimize={() => setDialog(null)} onClose={() => { setOcrDocuments(ids => ids.filter(value => value !== id)); if (id === activeDocumentId) setDialog(null) }} onRecognize={recognizeDocument} />)}
@@ -1943,7 +2445,7 @@ export default function App() {
     {dialog?.type === 'save_as_required' && <SaveAsRequiredDialog target={dialog.target} onCancel={() => setDialog(null)} onSaveAs={() => { setDialog(null); void savePdf(true) }} />}
     {dialog?.type === 'new_document' && <NewDocumentDialog busy={creatingDocument} onCancel={() => { setDialog(null); window.document.querySelector<HTMLButtonElement>('.new-document-button')?.focus() }} onCreate={type => void createTextDocument(type)} />}
     {dialog?.type === 'open_pdf' && <OpenPdfDialog recent={recentFiles} onCancel={() => setDialog(null)} onOpen={(path) => { setDialog(null); void openPath(path) }} onBrowse={() => { setDialog(null); void chooseOpen() }} onClear={() => void clearRecentFiles(true)} />}
-    {dialog?.type === 'manage_pages' && data && <PageManagerDialog data={previewData || data} pageCount={pageCount} currentPage={currentPage} onCancel={() => setDialog(null)} onSubmit={(order, rotations) => { setDialog(null); void mutate((model) => model.arrangePages(order, rotations), '页面已调整；可保存 PDF 以保留修改') }} />}
+    {dialog?.type === 'manage_pages' && (data || viewerDocument) && <PageManagerDialog rangeSource={rangeSource} sourceDocument={rangeSource || previewData === data ? viewerDocument : undefined} data={previewData || data} pageCount={pageCount} currentPage={currentPage} onCancel={() => setDialog(null)} onSubmit={applyStoryboard} />}
     {dialog?.type === 'merge_destination' && <UnsavedCloseDialog title={ui('ui.mergePdfFromFiles')} message={ui('ui.mergeDestinationQuestion')} saveLabel={ui('ui.insertIntoCurrentDocument')} discardLabel={ui('ui.createNewMergedDocument')} onDecision={(decision) => { setDialog(null); if (decision !== 'cancel') void chooseMergeFiles(decision === 'discard') }} />}
     {dialog?.type === 'merge_files' && <MergeFilesDialog files={dialog.files} pageCount={dialog.pageCount} creating={dialog.creating} onCancel={() => setDialog(null)} onSubmit={(result) => { setDialog(null); void confirmMergeFiles(result.files, result.insertion, dialog.creating) }} />}
     {dialog?.type === 'convert_drop' && <ConfirmDialog title={ui('ui.convertDroppedFileTitle')} message={t('ui.convertDroppedFileMessage', { name: dialog.name })} confirmLabel={ui('ui.convertDroppedFileConfirm')} destructive={false} onCancel={() => setDialog(null)} onConfirm={() => { const path = dialog.path; setDialog(null); void convertDroppedFile(path) }} />}
@@ -1952,10 +2454,10 @@ export default function App() {
     {dialog?.type === 'crop_confirm' && <ConfirmDialog message={ui("ui.cropTheCurrentPageToTheSelectedArea")} onCancel={() => setDialog(null)} onConfirm={() => { const crop = dialog; setDialog(null); void mutate((value) => value.cropPage(crop.pageIndex, crop.rect), '页面已裁切；如需继续裁切，请再次点击“框选裁切页面”'); setTool('none') }} />}
     {dialog?.type === 'confirm' && <ConfirmDialog message={dialog.message} title={dialog.title} confirmLabel={dialog.confirmLabel} destructive={dialog.destructive} onCancel={() => { setDialog(null); confirmResolve.current?.(false); confirmResolve.current = undefined }} onConfirm={() => { setDialog(null); confirmResolve.current?.(true); confirmResolve.current = undefined }} />}
     {dialog?.type === 'unsaved_close' && <UnsavedCloseDialog message={dialog.message} title={dialog.title} discardLabel={dialog.discardLabel} saveLabel={dialog.saveLabel} onDecision={(decision) => { setDialog(null); closeDecisionResolve.current?.(decision); closeDecisionResolve.current = undefined }} />}
-    {dialog?.type === 'print' && data && <PrintDialog data={previewData || data} pageCount={pageCount} currentPage={currentPage} printers={printers} printersLoading={printersLoading} printerError={printerError} onRefreshPrinters={() => void refreshPrinters()} onOpenPrinterSettings={window.desktop.platform === 'win32' ? (printerName) => window.desktop.openPrinterSettings(printerName) : undefined} onCancel={() => setDialog(null)} onSubmit={(pages, options, printerName) => { setDialog(null); void printPdf(pages, options, printerName) }} />}
+    {dialog?.type === 'print' && (data || viewerDocument) && <PrintDialog data={previewData || data} sourceDocument={rangeSource ? viewerDocument : undefined} rangeSource={rangeSource} pageCount={pageCount} currentPage={currentPage} printers={printers} printersLoading={printersLoading} printerError={printerError} onRefreshPrinters={() => void refreshPrinters()} onOpenPrinterSettings={window.desktop.platform === 'win32' ? (printerName) => window.desktop.openPrinterSettings(printerName) : undefined} onCancel={() => setDialog(null)} onSubmit={(pages, options, printerName, sides) => { setDialog(null); void printPdf(pages, options, printerName, sides) }} />}
     {errorMessage && <ErrorDialog message={errorMessage} onClose={() => setErrorMessage(undefined)} />}
-    {availableUpdate && <UpdateDialog update={availableUpdate} onLater={() => setAvailableUpdate(undefined)} onSkip={() => { const version = availableUpdate.latestVersion; setAvailableUpdate(undefined); void window.desktop.skipUpdateVersion(version) }} onDownload={() => { const url = availableUpdate.releaseUrl; setAvailableUpdate(undefined); void window.desktop.openReleasePage(url) }} />}
+    {availableUpdate && <UpdateDialog update={availableUpdate} onLater={() => setAvailableUpdate(undefined)} onSkip={() => { const version = availableUpdate.latestVersion; setAvailableUpdate(undefined); void window.desktop.skipUpdateVersion(version) }} onDownload={() => { if(availableUpdate.canDownload){setAvailableUpdate(undefined);void window.desktop.downloadUpdate().catch(()=>setErrorMessage(ui('updates.unavailable')));return} const url = availableUpdate.releaseUrl; setAvailableUpdate(undefined); void window.desktop.openReleasePage(url) }} />}
     <Toast message={status.startsWith('操作失败') ? visibleStatus : ''} />
-    {insight && <div ref={insightFloating.ref} className="insight-panel" style={insightFloating.style ? {...insightFloating.style,right:'auto',bottom:'auto'} : undefined}><header {...insightFloating.dragHandlers}><div><b>{insightTitle}</b><small>{insight.notice || (insight.hits.length ? t('insight.items', { count: insight.hits.length }) : ui("ui.noMatchingItemsFound"))}</small></div><button type="button" onClick={() => { setInsight(undefined) }} aria-label={ui("ui.closeResults")} title={ui("ui.close")}>×</button></header><div className="insight-list">{insight.hits.map((hit, index) => <button type="button" key={`${hit.pageIndex}-${index}`} onClick={() => { setMarkdownHistoryTarget('pdf'); setCurrentPage(hit.pageIndex); if (hit.rects?.length) viewerRef.current?.focusVisual(hit.pageIndex, hit.rects); else if (hit.anchor) viewerRef.current?.focusText(hit.pageIndex, hit.anchor, hit.anchorOccurrence || 0); else if (insight.kind === 'visual') viewerRef.current?.focusVisual(hit.pageIndex); else viewerRef.current?.goToPage(hit.pageIndex) }}><b>{t('insight.page', { page: hit.pageIndex + 1, label: translateUiText(hit.label) })}</b><span className={'message' in hit ? 'grammar-result-copy' : undefined}>{'message' in hit && hit.message && <><strong>{hit.message}</strong><br/></>}{'reference' in hit ? hit.reference : translateUiText(hit.context)}{'replacement' in hit && hit.replacement && <em>{ui('grammar.suggested')}: {hit.replacement}</em>}</span></button>)}</div></div>}
+    {insight && <div ref={insightFloating.ref} className="insight-panel" style={insightFloating.style ? {...insightFloating.style,right:'auto',bottom:'auto'} : undefined}><header {...insightFloating.dragHandlers}><div><b>{insightTitle}</b><small>{insight.notice || (insight.hits.length ? t('insight.items', { count: insight.hits.length }) : ui("ui.noMatchingItemsFound"))}</small></div><button type="button" onClick={() => { setInsight(undefined) }} aria-label={ui("ui.closeResults")} title={ui("ui.close")}>×</button></header><div className="insight-list">{insight.hits.map((hit, index) => <button type="button" key={`${hit.pageIndex}-${index}`} onClick={() => { setMarkdownHistoryTarget('pdf'); if (hit.rects?.length) viewerRef.current?.focusVisual(hit.pageIndex, hit.rects); else if (hit.anchor) viewerRef.current?.focusText(hit.pageIndex, hit.anchor, hit.anchorOccurrence || 0); else if (insight.kind === 'visual') viewerRef.current?.focusVisual(hit.pageIndex); else viewerRef.current?.goToPage(hit.pageIndex) }}><b>{t('insight.page', { page: hit.pageIndex + 1, label: translateUiText(hit.label) })}</b><span className={'message' in hit ? 'grammar-result-copy' : undefined}>{'message' in hit && hit.message && <><strong>{hit.message}</strong><br/></>}{'reference' in hit ? hit.reference : translateUiText(hit.context)}{'replacement' in hit && hit.replacement && <em>{ui('grammar.suggested')}: {hit.replacement}</em>}</span></button>)}</div></div>}
   </div>
 }

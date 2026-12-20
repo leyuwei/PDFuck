@@ -1,16 +1,19 @@
+import { captionLabel, captionMarkerPattern, captionNumberPattern } from './caption-label'
+import { pageLineNumbers } from './page-line-numbers'
 import type { TextItem, TextStyle as PdfJsTextStyle } from 'pdfjs-dist/types/src/display/api'
 import type { EditableTextRegion, NativeTextFont, PdfPoint, PdfRect, TextStyle } from '../types'
 import { multiplyMatrix, type Matrix } from './page-coordinates'
 import { fontCssFamily, normalizeFontFamily } from './text-fonts'
 import { normalizeTextSpacing } from '../../../shared/text-spacing'
 import type { PageGraphic } from './page-visuals'
+import type { MarginRegion } from './page-margins'
 
-export interface WordBox { text: string; rect: PdfRect; selectionRect?: PdfRect; visualRegion?: number; tableCell?: number; tableCellRect?: PdfRect; order: number; boundaries?: number[]; spaceAfter?: { text: string; width: number }; rtl?: boolean; baselineY?: number; lineBreakAfter?: boolean; column?: number; columnAmbiguous?: boolean; visualBlock?: number; textRun?: number; textRunRect?: PdfRect; columnBoundaries?: number[] }
+export interface WordBox { text: string; rect: PdfRect; selectionRect?: PdfRect; visualRegion?: number; tableCell?: number; tableCellRect?: PdfRect; order: number; boundaries?: number[]; spaceAfter?: { text: string; width: number }; rtl?: boolean; baselineY?: number; lineBreakAfter?: boolean; column?: number; columnAmbiguous?: boolean; visualBlock?: number; ruledEquation?: { top: number; bottom: number }; textRun?: number; textRunRect?: PdfRect; columnBoundaries?: number[]; bodyBand?: number; rotated?: true; dropCapLine?: PdfRect }
 export interface TextPosition { wordIndex: number; offset: number }
 export interface TextCaret extends TextPosition { x: number; y: number; height: number }
 export interface PdfFontDetails { name?: string; loadedName?: string; bold?: boolean; italic?: boolean; native?: NativeTextFont }
 export interface TextLayoutOverride { columnBoundaries?: number[]; spanningRegions?: Array<{ top: number; bottom: number }> }
-export interface TextQueryOptions { occurrence?: number; caseSensitive?: boolean; ignoreWhitespace?: boolean; includeAllMatchedWords?: boolean }
+export interface TextQueryOptions { occurrence?: number; caseSensitive?: boolean; ignoreWhitespace?: boolean; includeAllMatchedWords?: boolean; matchScore?(first: WordBox): number; normalizeCharacter?(char: string): string }
 
 export function selectionWordText(word: WordBox): string { return word.text + (word.spaceAfter?.text || '') }
 function characterCount(word: WordBox): number { return Math.max(1, Array.from(selectionWordText(word)).length) }
@@ -50,8 +53,15 @@ export function textCaretAtPoint(words: WordBox[], point: PdfPoint, anchor?: Tex
     const cell=cells.find(c=>point.x>=c.x&&point.x<=c.x+c.width&&point.y>=c.y&&point.y<=c.y+c.height)
     if(cell && !words.some(w=>w.tableCellRect===cell))return undefined
   }
-  const cell=anchor && words[anchor.wordIndex]?.tableCell
-  const insideCell=cell === undefined ? words.find(w=>w.tableCellRect && point.x>=w.tableCellRect.x && point.x<=w.tableCellRect.x+w.tableCellRect.width && point.y>=w.tableCellRect.y && point.y<=w.tableCellRect.y+w.tableCellRect.height)?.tableCell : cell
+  const anchorWord = anchor && words[anchor.wordIndex]
+  const region = anchor ? anchorWord?.visualRegion : words.find(word => word.visualRegion !== undefined && point.x >= word.rect.x && point.x <= word.rect.x + word.rect.width && point.y >= word.rect.y && point.y <= word.rect.y + word.rect.height)?.visualRegion
+  if (region !== undefined && (!anchor || anchorWord?.tableCell === undefined)) {
+    const members = words.map((word, index) => ({ word, index })).filter(({ word }) => word.visualRegion === region)
+    const local = members.map(({ word }) => ({ ...word, visualRegion: undefined, column: undefined, columnAmbiguous: false }))
+    const caret = textCaretAtPoint(local, point)
+    return caret ? { ...caret, wordIndex: members[caret.wordIndex].index } : undefined
+  }
+  const insideCell = anchor ? anchorWord?.tableCell : words.find(w=>w.tableCellRect && point.x>=w.tableCellRect.x && point.x<=w.tableCellRect.x+w.tableCellRect.width && point.y>=w.tableCellRect.y && point.y<=w.tableCellRect.y+w.tableCellRect.height)?.tableCell
   const candidates=insideCell === undefined ? words : words.filter(w=>w.tableCell===insideCell)
   if(candidates!==words) {
     const bounds=candidates[0]?.tableCellRect
@@ -62,23 +72,24 @@ export function textCaretAtPoint(words: WordBox[], point: PdfPoint, anchor?: Tex
   let nearestDistance = Number.POSITIVE_INFINITY
   let nearestColumn: number | undefined
   let nearestColumnDistance = Number.POSITIVE_INFINITY
+  const bodyAnchor = anchorWord && anchorWord.visualRegion === undefined && anchorWord.tableCell === undefined
+  const eligible = (word: WordBox) => !bodyAnchor || word.visualRegion === undefined && word.tableCell === undefined
   words.forEach((word) => {
-    if (word.column === undefined || word.columnAmbiguous) return
+    if (!eligible(word) || word.column === undefined || word.columnAmbiguous) return
     const dx = Math.max(word.rect.x - (word.rtl ? word.spaceAfter?.width || 0 : 0) - point.x, 0, point.x - word.rect.x - word.rect.width - (!word.rtl ? word.spaceAfter?.width || 0 : 0))
     const dy = Math.max(word.rect.y - point.y, 0, point.y - word.rect.y - word.rect.height)
     const distance = dx * dx + 16 * dy * dy
     if (distance < nearestColumnDistance) { nearestColumn = word.column; nearestColumnDistance = distance }
   })
-  const anchorWord = anchor && words[anchor.wordIndex]
   if (anchorWord && anchorWord.column !== undefined && !anchorWord.columnAmbiguous && anchorWord.visualRegion === undefined && nearestColumn !== anchorWord.column) {
     const boundaries = anchorWord.columnBoundaries || []
     const nearGutter = boundaries.some(x => Math.abs(point.x-x) <= anchorWord.rect.height*2)
-    const hitsOtherColumn = words.some(w => w.column === nearestColumn && point.x >= w.rect.x && point.x <= w.rect.x+w.rect.width && point.y >= w.rect.y && point.y <= w.rect.y+w.rect.height)
+    const hitsOtherColumn = words.some(w => eligible(w) && w.column === nearestColumn && point.x >= w.rect.x && point.x <= w.rect.x+w.rect.width && point.y >= w.rect.y && point.y <= w.rect.y+w.rect.height)
     // A small line-end overshoot in the gutter must not snap to indented reference text.
     if (nearGutter && !hitsOtherColumn) nearestColumn = anchorWord.column
   }
   words.forEach((word, index) => {
-    if (nearestColumn !== undefined && word.column !== undefined && word.column !== nearestColumn && !word.columnAmbiguous) return
+    if (!eligible(word) || nearestColumn !== undefined && word.column !== undefined && word.column !== nearestColumn && !word.columnAmbiguous) return
     const dx = Math.max(word.rect.x - (word.rtl ? word.spaceAfter?.width || 0 : 0) - point.x, 0, point.x - word.rect.x - word.rect.width - (!word.rtl ? word.spaceAfter?.width || 0 : 0))
     const dy = Math.max(word.rect.y - point.y, 0, point.y - word.rect.y - word.rect.height)
     // Lock ordinary text to the closest detected column, then weight vertical
@@ -99,7 +110,7 @@ export function textCaretAtPoint(words: WordBox[], point: PdfPoint, anchor?: Tex
 
 export function insertionPointAt(words: WordBox[], point: PdfPoint): PdfPoint {
   const caret = textCaretAtPoint(words, point)
-  return caret ? { x: caret.x, y: caret.y + caret.height } : point
+  return caret ? { x: caret.x, y: words[caret.wordIndex].baselineY ?? caret.y + caret.height * .8, textHeight: caret.height } : point
 }
 
 export function moveTextPosition(words: WordBox[], position: TextPosition, direction: -1 | 1): TextPosition {
@@ -121,6 +132,25 @@ export function moveTextPosition(words: WordBox[], position: TextPosition, direc
   return { wordIndex, offset }
 }
 
+export function moveTextPositionByLine(words: WordBox[], position: TextPosition, direction: -1 | 1, x: number): TextPosition {
+  const current = words[position.wordIndex]
+  if (!current) return position
+  const baseline = (word: WordBox) => word.baselineY ?? word.rect.y + word.rect.height * .8
+  const currentBaseline = baseline(current)
+  const distance = (word: WordBox) => (baseline(word) - currentBaseline) * direction
+  const candidates = words.filter(word => {
+    if (word.tableCell !== current.tableCell || word.visualRegion !== current.visualRegion || word.rotated !== current.rotated) return false
+    if (current.tableCell === undefined && current.visualRegion === undefined && current.column !== undefined &&
+      !current.columnAmbiguous && word.column !== undefined && !word.columnAmbiguous && current.column !== word.column) return false
+    return distance(word) > Math.min(current.rect.height, word.rect.height) * .45
+  })
+  const nearest = candidates.reduce<WordBox | undefined>((best, word) => !best || distance(word) < distance(best) ? word : best, undefined)
+  if (!nearest) return position
+  const row = candidates.filter(word => Math.abs(baseline(word) - baseline(nearest)) <= Math.min(word.rect.height, nearest.rect.height) * .45)
+  const caret = textCaretAtPoint(row, { x, y: nearest.rect.y + nearest.rect.height / 2 })
+  return caret ? { wordIndex: words.indexOf(row[caret.wordIndex]), offset: caret.offset } : position
+}
+
 function comparePosition(a: TextPosition, b: TextPosition): number {
   return a.wordIndex === b.wordIndex ? a.offset - b.offset : a.wordIndex - b.wordIndex
 }
@@ -128,7 +158,7 @@ function comparePosition(a: TextPosition, b: TextPosition): number {
 interface TextFlowBounds { left: number; right: number; padding: number }
 
 /** Join adjacent PDF objects on one baseline, without bridging a column gutter. */
-function textLineRect(words: WordBox[], word: WordBox, rowY: (word: WordBox) => number): PdfRect | undefined {
+export function textLineRect(words: WordBox[], word: WordBox, rowY: (word: WordBox) => number): PdfRect | undefined {
   if (!word.textRunRect) return undefined
   const rect = { ...word.textRunRect }
   const textLeft = words.reduce((left, candidate) => /^\d+$/.test(candidate.text) ? left : Math.min(left, candidate.rect.x), Infinity)
@@ -152,6 +182,11 @@ function textLineRect(words: WordBox[], word: WordBox, rowY: (word: WordBox) => 
 }
 
 function textFlowBounds(words: WordBox[], startWord: WordBox, endWord: WordBox, rowY: (word: WordBox) => number): TextFlowBounds | undefined {
+  const boundaries = startWord.columnBoundaries
+  if (boundaries?.length && startWord.column === endWord.column && startWord.column !== undefined && !startWord.columnAmbiguous && !endWord.columnAmbiguous) {
+    const column = startWord.column
+    return { left: column ? boundaries[column - 1] : -Infinity, right: boundaries[column] ?? Infinity, padding: 0 }
+  }
   const startRect = textLineRect(words, startWord, rowY)
   const endRect = textLineRect(words, endWord, rowY)
   if (!startRect || !endRect) return undefined
@@ -200,11 +235,12 @@ function textFlowBounds(words: WordBox[], startWord: WordBox, endWord: WordBox, 
 }
 
 function wordBelongsToFlow(word: WordBox, flow: TextFlowBounds): boolean {
-  const rect = word.textRunRect || word.rect
+  const rect = word.rect
   const left = flow.left - flow.padding
   const right = flow.right + flow.padding
   const overlap = Math.max(0, Math.min(right, rect.x + rect.width) - Math.max(left, rect.x))
   if (overlap <= 0) return false
+  if (rect.x >= left && rect.x + rect.width <= right) return true
   const flowWidth = Math.max(1, right - left)
   const runWidth = Math.max(1, rect.width)
   // Narrow formula fragments inside the flow are retained. A full-width
@@ -227,6 +263,18 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
     selected.rects=selected.rects.flatMap(r=>{const x=Math.max(r.x,bounds.x),y=Math.max(r.y,bounds.y),right=Math.min(r.x+r.width,bounds.x+bounds.width),bottom=Math.min(r.y+r.height,bounds.y+bounds.height);return right>x&&bottom>y?[{x,y,width:right-x,height:bottom-y}]:[]})
     return selected
   }
+  const region = words[anchor.wordIndex]?.visualRegion
+  if (order === 'geometry' && region !== undefined && words[anchor.wordIndex]?.tableCell === undefined) {
+    const members = words.map((word, index) => ({ word, index })).filter(({ word }) => word.visualRegion === region)
+      .sort((a, b) => Math.abs(a.word.rect.y - b.word.rect.y) > Math.min(a.word.rect.height, b.word.rect.height) * .5 ? a.word.rect.y - b.word.rect.y : (a.word.rtl ? -1 : 1) * (a.word.rect.x - b.word.rect.x))
+    // A visual region defines its own reading flow independently of the page gutters.
+    const local = members.map(({ word }, order) => ({ ...word, order, visualRegion: undefined, column: 0, columnBoundaries: [], columnAmbiguous: false, visualBlock: undefined }))
+    const a = { ...anchor, wordIndex: members.findIndex(member => member.index === anchor.wordIndex) }
+    const focusPoint = caretForTextPosition(words, focus)
+    const b = members.findIndex(member => member.index === focus.wordIndex)
+    const target = b >= 0 ? { ...focus, wordIndex: b } : focusPoint && textCaretAtPoint(local, focusPoint)
+    return target ? textSelectionBetween(local, a, target) : undefined
+  }
   if (order === 'geometry' && words[anchor.wordIndex]?.visualRegion === undefined && words[focus.wordIndex]?.visualRegion === undefined) {
     const body = words.filter(word => word.visualRegion === undefined && word.tableCell === undefined)
     const columns = new Set(body.map(word => word.column).filter(column => column !== undefined))
@@ -236,6 +284,20 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
     }
   }
   if (!words.length || comparePosition(anchor, focus) === 0) return undefined
+  const anchorWord=words[anchor.wordIndex],focusWord=words[focus.wordIndex]
+  const spanningBlock=anchorWord?.visualBlock!==undefined&&anchorWord.visualBlock===focusWord?.visualBlock&&words.some(word=>word.visualBlock===anchorWord.visualBlock&&word.columnAmbiguous)
+  // Crossing ordinary columns follows reading order, even when a stale caption block joins both paragraphs.
+  if(order==='geometry'&&anchorWord&&focusWord&&anchorWord.column!==undefined&&focusWord.column!==undefined&&anchorWord.column!==focusWord.column
+    &&!anchorWord.columnAmbiguous&&!focusWord.columnAmbiguous&&!spanningBlock&&anchorWord.visualRegion===undefined&&focusWord.visualRegion===undefined){
+    if (anchorWord.bodyBand !== undefined && focusWord.bodyBand !== undefined) {
+      const low = Math.min(anchorWord.bodyBand, focusWord.bodyBand)
+      const high = Math.max(anchorWord.bodyBand, focusWord.bodyBand)
+      const body = words.filter(word => word.bodyBand !== undefined && word.bodyBand >= low && word.bodyBand <= high)
+        .sort((a, b) => a.bodyBand! - b.bodyBand!)
+      return textSelectionBetween(body, {...anchor, wordIndex: body.indexOf(anchorWord)}, {...focus, wordIndex: body.indexOf(focusWord)}, 'reading')
+    }
+    return textSelectionBetween(words,anchor,focus,'reading')
+  }
   const [start, end] = comparePosition(anchor, focus) < 0 ? [anchor, focus] : [focus, anchor]
   const anchorColumn = words[anchor.wordIndex]?.column
   const focusColumn = words[focus.wordIndex]?.column
@@ -244,7 +306,8 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
   const pieces: string[] = [], rects: PdfRect[] = [], rectColumns: Array<number | string | undefined> = [], rectBaselines: Array<number | undefined> = []
   const startWord = words[start.wordIndex], endWord = words[end.wordIndex]
   if (!startWord || !endWord) return undefined
-  const endpointHeight = Math.max(startWord?.rect.height || 0, endWord?.rect.height || 0)
+  const lineHeight = (word: WordBox) => (word.dropCapLine || word.rect).height
+  const endpointHeight = Math.max(lineHeight(startWord), lineHeight(endWord))
   // Small scripts/fraction parts belong to the nearest adjacent body row.
   // Their glyph tops may sit outside the drag band; neither band clipping nor
   // reading order should treat a denominator as the start of the following row.
@@ -259,14 +322,14 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
         if (gap <= endpointHeight * 1.6 && dy <= endpointHeight && dy < distance) { nearest = candidate; distance = dy }
       }
     }
-    visualY.set(word, nearest?.rect.y ?? word.rect.y)
+    visualY.set(word, word.dropCapLine?.y ?? nearest?.rect.y ?? word.rect.y)
   }
   const rowY = (word: WordBox): number => visualY.get(word)!
   const endpointYGap = Math.abs(rowY(startWord) - rowY(endWord))
   const sameColumnBand = anchorColumn !== undefined && anchorColumn === focusColumn
   const readingDirection = startWord.rtl || endWord.rtl ? -1 : 1
   const visualOrder = (left: WordBox, right: WordBox): number => {
-    const height = Math.max(left.rect.height, right.rect.height, endpointHeight)
+    const height = Math.max(lineHeight(left), lineHeight(right), endpointHeight)
     const yDifference = rowY(left) - rowY(right)
     // Stacked parts at the same x read top-to-bottom, before the following prose.
     const horizontalOverlap = Math.min(left.rect.x + left.rect.width, right.rect.x + right.rect.width) - Math.max(left.rect.x, right.rect.x)
@@ -310,7 +373,7 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
   // Cross-page carets already delimit a reading range; geometric expansion can spill into another column.
   const visualBandIndices = order === 'reading' ? undefined : useStructuralBand
     ? words.map((word, index) => ({ word, index })).filter(({ word }) => regionId !== undefined ? word.visualRegion === regionId : blockId !== undefined
-      ? word.visualBlock === blockId
+      ? word.visualBlock === blockId && (constrainedColumn===undefined||spanningBlock||word.column===constrainedColumn)
       : useCrossColumnStructuralBand
         ? word.rect.y >= minY && word.rect.y <= maxY
         : word.rect.y >= minY && word.rect.y <= maxY && [...fallbackRows.values()].some((row) => row.includes(word) && row.some((candidate) => candidate.columnAmbiguous))).sort((left, right) => visualOrder(left.word, right.word)).map(({ index }) => index)
@@ -349,21 +412,27 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
       const wordIndex = start.wordIndex + index
       return { wordIndex, from: wordIndex === start.wordIndex ? start.offset : 0, to: wordIndex === end.wordIndex ? end.offset : Array.from(words[wordIndex]?.text || '').length }
     })
+  let previousWord: WordBox | undefined
   for (const entry of selectionEntries) {
     const wordIndex = entry.wordIndex
     const word = words[wordIndex]
     const useVisualBand = Boolean(visualBandIndices?.length)
     if (word?.tableCell !== undefined || word?.visualRegion !== words[anchor.wordIndex]?.visualRegion) continue
     // Column-major traversal must not pull the other half of an earlier spanning equation into body text.
-    if (!useStructuralBand && word?.visualBlock !== undefined && word.visualBlock !== startWord.visualBlock && word.visualBlock !== endWord.visualBlock && rowY(word) < minY) continue
+    const equation = word?.ruledEquation
+    if (equation && !startWord.ruledEquation && !endWord.ruledEquation &&
+      (equation.bottom <= Math.min(startWord.rect.y, endWord.rect.y) ||
+       equation.top >= Math.max(startWord.rect.y + startWord.rect.height, endWord.rect.y + endWord.rect.height))) continue
+    if (!useStructuralBand && word?.visualBlock !== undefined && word.visualBlock !== startWord.visualBlock && word.visualBlock !== endWord.visualBlock && rowY(word) < minY && (order==='geometry'||word.columnAmbiguous)) continue
     if (!word || (order === 'geometry' && ((!useVisualBand && flowBounds !== undefined && !wordBelongsToFlow(word, flowBounds)) || (!useVisualBand && flowBounds === undefined && constrainedColumn !== undefined && word.column !== constrainedColumn) || (!useVisualBand && flowBounds === undefined && hasColumnEndpoints && word.columnAmbiguous && wordIndex !== start.wordIndex && wordIndex !== end.wordIndex)))) continue
     const chars = Array.from(selectionWordText(word)), count = Math.max(1, chars.length)
     const from = wordIndex === start.wordIndex || wordIndex === end.wordIndex ? Math.max(0, Math.min(count, entry.from)) : 0
     const to = wordIndex === start.wordIndex || wordIndex === end.wordIndex ? Math.max(0, Math.min(count, entry.to)) : count
     if (to <= from) continue
     const piece = chars.slice(from, to).join('')
-    if (pieces.length && !/\s$/u.test(pieces.at(-1)!) && !/^\s/u.test(piece)) pieces.push(' ')
+    if (pieces.length && !previousWord?.dropCapLine && !/\s$/u.test(pieces.at(-1)!) && !/^\s/u.test(piece)) pieces.push(' ')
     pieces.push(piece)
+    previousWord = word
     const left = boundaryAt(word, from), right = boundaryAt(word, to)
     const display = word.selectionRect || word.rect
     rects.push({ x: word.rect.x + Math.min(left, right), y: display.y, width: Math.abs(right - left), height: display.height })
@@ -402,12 +471,15 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
 }
 
 export function textSelectionForQuery(words: WordBox[], query: string, options: TextQueryOptions = {}): { text: string; rects: PdfRect[] } | undefined {
-  const { occurrence = 0, caseSensitive = false, ignoreWhitespace = false, includeAllMatchedWords = false } = options
+  const { occurrence = 0, caseSensitive = false, ignoreWhitespace = false, includeAllMatchedWords = false, matchScore, normalizeCharacter } = options
   const indexed: Array<{ char: string; start: TextPosition; end: TextPosition }> = []
+  const comparable = (char: string) => {
+    const normalized = normalizeCharacter ? normalizeCharacter(char) : char
+    const value = caseSensitive ? normalized : normalized.toLocaleLowerCase()
+    return ignoreWhitespace ? value.replace(/\s/gu, '') : value
+  }
   const append = (char: string, start: TextPosition, end: TextPosition) => {
-    if (ignoreWhitespace && /\s/u.test(char)) return
-    const comparable = caseSensitive ? char : char.toLocaleLowerCase()
-    for (const normalizedChar of Array.from(comparable)) indexed.push({ char: normalizedChar, start, end })
+    for (const normalizedChar of comparable(char)) indexed.push({ char: normalizedChar, start, end })
   }
   const entries = words.map((word, wordIndex) => ({ word, wordIndex }))
   const spanningBlocks = new Set(words.filter(word => word.columnAmbiguous && word.visualBlock !== undefined).map(word => word.visualBlock!))
@@ -430,10 +502,7 @@ export function textSelectionForQuery(words: WordBox[], query: string, options: 
       Array.from(selectionWordText(word)).forEach((char, offset) => append(char, { wordIndex, offset }, { wordIndex, offset: offset + 1 }))
     })
   }
-  const normalizedNeedle = Array.from(query.trim().replace(/\s+/gu, ' ')).flatMap((char) => {
-    if (ignoreWhitespace && /\s/u.test(char)) return []
-    return Array.from(caseSensitive ? char : char.toLocaleLowerCase())
-  }).join('')
+  const normalizedNeedle = Array.from(query.trim().replace(/\s+/gu, ' '), comparable).join('')
   if (!normalizedNeedle || !entries.length) return undefined
   let start = -1
   // AI blocks may already have their own reading order. Preserve their exact
@@ -441,11 +510,16 @@ export function textSelectionForQuery(words: WordBox[], query: string, options: 
   for (const order of [entries, readingOrder]) {
     indexOrder(order)
     const source = indexed.map(entry => entry.char).join('')
-    let cursor = 0
-    for (let index = 0; index <= occurrence; index++) {
-      start = source.indexOf(normalizedNeedle, cursor)
-      if (start < 0) break
-      cursor = start + Math.max(1, normalizedNeedle.length)
+    let cursor = 0, bestScore = Infinity
+    for (let index = 0; matchScore || index <= occurrence; index++) {
+      const match = source.indexOf(normalizedNeedle, cursor)
+      if (match < 0) break
+      cursor = match + Math.max(1, normalizedNeedle.length)
+      if (matchScore) {
+        const score = matchScore(words[indexed[match].start.wordIndex])
+        if (score < bestScore) { start = match; bestScore = score }
+        if (bestScore === 0) break
+      } else if (index === occurrence) start = match
     }
     if (start >= 0) break
   }
@@ -531,7 +605,7 @@ export function textItemsToEditableRegions(items: TextItem[], styles: Record<str
   // Resource names change across subsets and reprints of the same typeface.
   // Keep distinct physical typefaces and each fragment's source binding.
   const typefaces = new Map<string, string>()
-  for (const details of Object.values(fontDetails)) for (const name of [details.loadedName, details.name]) if (name) typefaces.set(name, (details.name || name).replace(/^(?:[A-Z]{6}[+_])+/, '').replace(/-PDFuckEdit-[\da-f]+$/, ''))
+  for (const details of Object.values(fontDetails)) for (const name of [details.loadedName, details.name]) if (name) typefaces.set(name, (details.name || name).replace(/^(?:[A-Z]{6}[+_])+/, '').replace(/-PDFuckEdi(?:t-[\da-f]+)?$/, ''))
   const compatible = (left: TextStyle, right: TextStyle): boolean => left.font === right.font && (!left.sourceFont || !right.sourceFont || left.sourceFont === right.sourceFont || typefaces.has(left.sourceFont) && typefaces.get(left.sourceFont) === typefaces.get(right.sourceFont)) && left.bold === right.bold && left.italic === right.italic && Math.abs(left.size - right.size) <= Math.max(0.75, Math.max(left.size, right.size) * 0.08)
 
   const fragments: Fragment[] = items.flatMap((item, index) => {
@@ -570,27 +644,29 @@ export function textItemsToEditableRegions(items: TextItem[], styles: Record<str
 
   const lines: TextLine[] = []
   for (const fragment of fragments) {
+    const smallFragment = Array.from(fragment.text.trim()).length <= 2
+    const gapFrom = (neighbor: Fragment) => Math.max(neighbor.rect.x - fragment.rect.x - fragment.rect.width, fragment.rect.x - neighbor.rect.x - neighbor.rect.width)
     const candidate = lines
-      .filter((line) => {
-        const smallContinuation = line.closed && fragment.style.size < line.style.size * 0.82
-        if ((line.closed && !smallContinuation) || !compatible(line.style, fragment.style)) return false
-        const baselineDistance = Math.abs(line.baselineY - fragment.baselineY)
+      .flatMap((line) => {
         const smallestSize = Math.min(line.style.size, fragment.style.size)
-        const baselineTolerance = smallestSize * 0.95
-        const baselineMatches = baselineDistance <= Math.max(4, baselineTolerance)
-        if (!baselineMatches) return false
-        const centerDistance = Math.abs(line.rect.y + line.rect.height / 2 - fragment.rect.y - fragment.rect.height / 2)
-        if (!baselineMatches && centerDistance > Math.max(line.rect.height, fragment.rect.height) * 0.34) return false
-        const gap = fragment.rect.x - (line.rect.x + line.rect.width)
-        const previous = line.fragments.at(-1)!
-        const spaces = items.slice(previous.index + 1, fragment.index)
+        const baselineDistance = Math.abs(line.baselineY - fragment.baselineY)
+        if (baselineDistance > Math.max(.9, smallestSize * .24)) return []
+        const nearest = line.fragments.reduce((best, item) => Math.abs(gapFrom(item)) < Math.abs(gapFrom(best)) ? item : best)
+        const gap = gapFrom(nearest)
+        const compact = smallFragment || Array.from(nearest.text.trim()).length <= 2
+        const detachedGlyph = compact && baselineDistance <= Math.max(.65, smallestSize * .15) &&
+          Math.abs(line.style.size - fragment.style.size) <= Math.max(1, smallestSize * .15) &&
+          gap >= -smallestSize * .25 && gap <= smallestSize * .38 &&
+          (/^[\p{P}\p{S}]{1,2}$/u.test(fragment.text.trim()) || /^[\p{P}\p{S}]{1,2}$/u.test(nearest.text.trim()) ||
+            line.style.font === fragment.style.font && fragment.style.bold === line.style.bold && fragment.style.italic === line.style.italic)
+        if (detachedGlyph) return [{ line, distance: Math.abs(gap) + baselineDistance }]
+        if (line.closed || !compatible(line.style, fragment.style)) return []
+        const spaces = items.slice(Math.min(nearest.index, fragment.index) + 1, Math.max(nearest.index, fragment.index))
         const explicitSpace = spaces.length > 0 && spaces.every((item) => Boolean(item.str) && !item.str.trim() && !item.hasEOL)
-        // PDF text items at a column boundary often sit only a few points
-        // apart after scaling. Keep the same-line threshold tight enough to
-        // split that gutter while still joining ordinary word fragments.
-        return gap >= -fragment.style.size * 0.45 && gap <= fragment.style.size * (explicitSpace ? 3 : 1.2)
+        return gap >= -smallestSize * .45 && gap <= smallestSize * (explicitSpace ? 3 : 1.2)
+          ? [{ line, distance: Math.abs(gap) + baselineDistance }] : []
       })
-      .sort((left, right) => Math.abs(fragment.rect.x - left.rect.x - left.rect.width) - Math.abs(fragment.rect.x - right.rect.x - right.rect.width))[0]
+      .sort((left, right) => left.distance - right.distance)[0]?.line
     if (candidate) {
       candidate.fragments.push(fragment)
       candidate.rect = union(candidate.rect, fragment.rect)
@@ -644,7 +720,7 @@ export function textItemsToEditableRegions(items: TextItem[], styles: Record<str
       const lineText = block.lines.map((line) => line.fragments.reduce((value, fragment, index, all) => {
         if (!index) return fragment.text
         const previous = all[index - 1]
-        const gap = fragment.rect.x - previous.rect.x - previous.rect.width
+        const gap = line.fragments[0].rtl ? previous.rect.x - fragment.rect.x - fragment.rect.width : fragment.rect.x - previous.rect.x - previous.rect.width
         const needsSpace = !/\s$/.test(value) && !/^\s/.test(fragment.text) && gap > fragment.style.size * 0.12
         return `${value}${needsSpace ? ' ' : ''}${fragment.text}`
       }, '').trim())
@@ -687,9 +763,8 @@ export function fitTextAdvances(natural: number[], fullWidth: number, text: stri
   return natural.map((value) => Math.max(0, value) * scale)
 }
 
-export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, PdfJsTextStyle>, viewportTransform: Matrix, fontDetails: Record<string, PdfFontDetails> = {}, override?: TextLayoutOverride, graphics: PageGraphic[] = []): WordBox[] {
+export function positionedTextWords(items: TextItem[], styles: Record<string, PdfJsTextStyle>, viewportTransform: Matrix, fontDetails: Record<string, PdfFontDetails> = {}): WordBox[] {
   const words: WordBox[] = []
-  const horizontalWords = new Set<WordBox>()
   const fontWidths = new Map<NativeTextFont, Map<string, number>>()
   let order = 0
   for (const [textRun, item] of items.entries()) {
@@ -758,9 +833,55 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
       const upper = Math.max(ascent, cjk ? .9 : ascent), lower = Math.max(descent, cjk ? .22 : 1-ascent)
       const selectionRect = Math.abs(angle) < .01 ? { ...rect, y: transform[5] - upper * fontHeight, height: (upper + lower) * fontHeight } : rect
       const boundaries = [0, ...wordCharacters.map((_character, index) => (prefixAdvances[start + index + 1] || logicalOffset) - logicalOffset)]
-      words.push({ text: match[0], order: order++, rect, selectionRect, boundaries: wordRtl ? boundaries.map(value => width - value) : boundaries, ...(wordRtl ? { rtl: true } : {}), baselineY: transform[5], lineBreakAfter: Boolean(item.hasEOL && matchIndex === matches.length - 1), textRun, textRunRect: { ...textRunRect } })
-      if (Math.abs(angle) < .01 && !native?.vertical) horizontalWords.add(words.at(-1)!)
+      const word: WordBox = { text: match[0], order: order++, rect, selectionRect, boundaries: wordRtl ? boundaries.map(value => width - value) : boundaries, ...(wordRtl ? { rtl: true } : {}), ...(Math.abs(angle) >= .01 && !native?.vertical ? { rotated: true } : {}), baselineY: transform[5], lineBreakAfter: Boolean(item.hasEOL && matchIndex === matches.length - 1), textRun, textRunRect: { ...textRunRect } }
+      const previous = words.at(-1)
+      // Small caps often use a separate, smaller PDF text run after the initial.
+      // A tight, aligned glyph gap is part of the word even if PDF.js emitted a space item.
+      if (previous && matchIndex === 0 && !/^\s/u.test(item.str) && !previous.lineBreakAfter && !previous.rotated && !previous.rtl && !native?.vertical && Math.abs(angle) < .01 &&
+        /^(?:(?:[IVXLCDM]+|\d+)\.)?[A-Z]$/u.test(previous.text) && /^[A-Za-z]{2,}/u.test(word.text) &&
+        Math.abs(previous.baselineY! - transform[5]) <= fontHeight * .1) {
+        const priorItem = items[previous.textRun!]
+        const advance = rect.x - previous.rect.x, gap = advance - previous.rect.width
+        const smaller = fontHeight < previous.rect.height * .94 && fontHeight >= previous.rect.height * .55
+        const intervening = items.slice(previous.textRun! + 1, textRun)
+        const sameSizeSplit = !intervening.length && Math.abs(fontHeight - previous.rect.height) <= fontHeight * .06
+        if (previous.textRun !== textRun && !/\s$/u.test(priorItem.str) && intervening.every(part => !part.str.trim() && !part.hasEOL) &&
+          (smaller || sameSizeSplit) && gap >= -fontHeight * .12 && gap <= fontHeight * (smaller ? .19 : .08)) {
+          const totalWidth = advance + rect.width
+          const right = previous.boundaries!.length - 1
+          previous.boundaries = [...previous.boundaries!.slice(0, right), advance, ...boundaries.slice(1).map(value => advance + value)]
+          previous.text += word.text
+          previous.rect.width = totalWidth
+          if (previous.selectionRect) previous.selectionRect.width = totalWidth
+          previous.lineBreakAfter = word.lineBreakAfter
+          continue
+        }
+      }
+      words.push(word)
     }
+  }
+  return words
+}
+
+export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, PdfJsTextStyle>, viewportTransform: Matrix, fontDetails: Record<string, PdfFontDetails> = {}, override?: TextLayoutOverride, graphics: PageGraphic[] = [], pageMargins?: (words: WordBox[]) => Map<WordBox, MarginRegion>): WordBox[] {
+  const words = positionedTextWords(items, styles, viewportTransform, fontDetails)
+  const horizontalWords = new Set(words.filter(word => !word.rotated && !fontDetails[items[word.textRun!].fontName]?.native?.vertical))
+  const marginNumbers=pageLineNumbers(words,graphics)
+  for(let index=words.length-1;index>=0;index--)if(marginNumbers.has(words[index]))words.splice(index,1)
+  for (const [word, region] of pageMargins?.(words) ?? []) word.visualRegion = region
+  const heights = words.map((word) => word.rect.height).sort((left, right) => left - right)
+  const medianHeight = heights[Math.floor(heights.length / 2)] || 10
+  const dropped = new Map<WordBox,WordBox>()
+  // A dropped initial spans several baselines but reads with the top row.
+  for (const cap of words) {
+    if (cap.rect.height < medianHeight * 1.8 || !/^\p{L}$/u.test(cap.text) || cap.rotated || cap.visualRegion !== undefined) continue
+    const beside = words.filter(w => w.visualRegion === undefined && w.rect.height < cap.rect.height*.65 &&
+      w.rect.x >= cap.rect.x + cap.rect.width - medianHeight*.3 && w.rect.x <= cap.rect.x + cap.rect.width + medianHeight &&
+      w.rect.y >= cap.rect.y - medianHeight*.6 && w.rect.y < cap.rect.y + cap.rect.height)
+    const first = beside.sort((a,b) => a.rect.y-b.rect.y || a.rect.x-b.rect.x)[0]
+    if (!first || !beside.some(w => w.rect.y - first.rect.y > first.rect.height*.8)) continue
+    cap.dropCapLine = first.rect
+    dropped.set(cap, first)
   }
   // PDF.js generally follows content-stream order, but mathematical
   // expressions are frequently emitted as independent text objects and can
@@ -774,6 +895,7 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
     return { x, y, width: Math.max(bounds.x + bounds.width, word.rect.x + word.rect.width) - x, height: Math.max(bounds.y + bounds.height, word.rect.y + word.rect.height) - y }
   }, { ...line.words[0].rect })
   const verticalCompatible = (line: WordLine, word: WordBox): boolean => {
+    if (word.dropCapLine || line.words[0].dropCapLine || line.words[0].visualRegion !== word.visualRegion) return false
     if (line.baselineY !== undefined && word.baselineY !== undefined) {
       const baselineDistance = Math.abs(line.baselineY - word.baselineY)
       const smallestHeight = Math.min(line.fontHeight, word.rect.height)
@@ -812,7 +934,7 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
     if (!owner || word.baselineY === undefined) continue
     const wordBaseline = word.baselineY
     const target = lines
-      .filter((line) => line !== owner && word.rect.x + word.rect.width >= line.rect.x && word.rect.x <= line.rect.x + line.rect.width)
+      .filter((line) => line !== owner && !line.words[0].dropCapLine && line.words[0].visualRegion === word.visualRegion && word.rect.x + word.rect.width >= line.rect.x && word.rect.x <= line.rect.x + line.rect.width)
       .sort((left, right) => Math.abs((left.baselineY ?? left.center) - wordBaseline) - Math.abs((right.baselineY ?? right.center) - wordBaseline))[0]
     if (target && Math.abs((target.baselineY ?? target.center) - wordBaseline) + 0.5 < Math.abs((owner.baselineY ?? owner.center) - wordBaseline)) {
       owner.words = owner.words.filter((item) => item !== word)
@@ -842,8 +964,6 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
     line.rect = lineBounds(line)
   }
   lines.sort((left, right) => (left.baselineY ?? left.top) - (right.baselineY ?? right.top) || Math.min(...left.words.map((word) => word.rect.x)) - Math.min(...right.words.map((word) => word.rect.x)))
-  const heights = words.map((word) => word.rect.height).sort((left, right) => left - right)
-  const medianHeight = heights[Math.floor(heights.length / 2)] || 10
   // Repeated horizontal rules bound tables/plots, whose cell gaps are not prose gutters.
   const allRules = graphics.flatMap(graphic => graphic.image ? [] : graphic.rules || [graphic.rect])
   const rules = allRules.filter(rect => rect.height <= medianHeight * .2 && rect.width >= medianHeight * 8)
@@ -851,26 +971,57 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
   // this gap is measured across repeated visual rows, a fraction of the
   // median glyph height is enough to distinguish it from ordinary word gaps.
   const minimumGutter = Math.max(3, medianHeight * 0.45)
-  interface GutterCluster { center: number; left: number; right: number; gaps: Array<{ left: number; right: number }>; rows: Set<number> }
+  interface GutterGap { left: number; right: number; row: number; laneInk: number }
+  interface GutterCluster { center: number; left: number; right: number; gaps: GutterGap[]; rows: Set<number> }
   const gutterClusters: GutterCluster[] = []
-  const candidateGaps: Array<{ left: number; right: number; row: number }> = []
-  const visualRows: WordBox[][] = []
+  const candidateGaps: GutterGap[] = []
+  const textRows: WordBox[][] = []
   const rowY = (word: WordBox) => word.baselineY ?? word.rect.y
   for (const word of [...words].sort((left, right) => rowY(left) - rowY(right) || left.rect.x - right.rect.x)) {
-    const row = visualRows.at(-1)
+    const row = textRows.at(-1)
     if (row && Math.abs(rowY(row[0]) - rowY(word)) <= medianHeight * 0.65) row.push(word)
-    else visualRows.push([word])
+    else textRows.push([word])
   }
-  const ruledBands = rules.flatMap(rule => {
-    const aligned = rules.filter(other => Math.abs(other.x-rule.x) < medianHeight && Math.abs(other.x+other.width-rule.x-rule.width) < medianHeight)
-    const ys = [...new Set(aligned.map(rect => rect.y))].sort((a,b) => a-b)
-    const closed = ys.length >= 2 && [rule.x,rule.x+rule.width].every(x => allRules.some(rect => rect.width <= medianHeight * .2 && Math.abs(rect.x-x) < medianHeight * .2 && rect.y <= ys[0]+medianHeight*.2 && rect.y+rect.height >= ys.at(-1)!-medianHeight*.2))
-    const bodyRows = closed ? visualRows.filter(row => {
-      const ink = row.filter(word => word.rect.x >= rule.x && word.rect.x+word.rect.width <= rule.x+rule.width && rowY(word) >= ys[0] && rowY(word) <= ys.at(-1)! && /\p{L}/u.test(word.text)).reduce((sum,word) => sum+word.rect.width,0)
+  const tolerance = medianHeight * .2
+  const alignedRules = (a: PdfRect, b: PdfRect, gap: number) =>
+    Math.abs(a.x-b.x) <= gap && Math.abs(a.x+a.width-b.x-b.width) <= gap
+  const verticals = allRules.filter(rule => rule.width <= tolerance && rule.height >= medianHeight)
+  const frameEdges = new Set<PdfRect>()
+  const frames: Array<{ left: number; right: number; top: number; bottom: number }> = []
+  for (const rule of rules) {
+    if (frameEdges.has(rule)) continue
+    const top = rule.y
+    const sides = verticals.filter(edge => Math.abs(edge.y-top) <= tolerance)
+    const left = sides.find(edge => Math.abs(edge.x-rule.x) <= tolerance)
+    if (!left) continue
+    const right = sides.find(edge => Math.abs(edge.x-rule.x-rule.width) <= tolerance && Math.abs(edge.height-left.height) <= tolerance)
+    if (!right) continue
+    const bottom = left.y+left.height
+    const base = rules.find(other => Math.abs(other.y-bottom) <= tolerance && alignedRules(rule,other,tolerance))
+    if (!base) continue
+    for (const edge of rules) {
+      if (alignedRules(rule,edge,tolerance) && (Math.abs(edge.y-top) <= tolerance || Math.abs(edge.y-bottom) <= tolerance)) frameEdges.add(edge)
+    }
+    const hasCells = rules.some(edge => edge.y > top+tolerance && edge.y < bottom-tolerance && alignedRules(rule,edge,tolerance))
+      && verticals.some(edge => edge.x > left.x+tolerance && edge.x < right.x-tolerance && edge.y <= top+tolerance && edge.y+edge.height >= bottom-tolerance)
+    const bodyRows = textRows.filter(row => {
+      const ink = row.filter(word => word.rect.x >= left.x && word.rect.x+word.rect.width <= right.x && rowY(word) >= top && rowY(word) <= bottom && /\p{L}/u.test(word.text)).reduce((sum,word) => sum+word.rect.width,0)
       return ink >= rule.width * .55
-    }).length : 0
-    return ys.length >= 3 || closed && bodyRows < 3 ? [{left:rule.x,right:rule.x+rule.width,top:ys[0],bottom:ys.at(-1)!}] : []
+    }).length
+    if (hasCells || bodyRows < 3) frames.push({left:left.x,right:right.x,top,bottom})
+  }
+  // A frame supplies its own bounds. Its edges cannot connect to a header or footer.
+  const openRules = rules.filter(rule => !frameEdges.has(rule))
+  const ruledBands = openRules.flatMap(rule => {
+    const ys = openRules.filter(other => alignedRules(rule,other,medianHeight))
+      .map(rect => rect.y).sort((a,b) => a-b).filter((y,i,all) => !i || y-all[i-1] > tolerance)
+    return ys.length >= 3 && ys[1]-ys[0] <= medianHeight * 5
+      ? [{left:rule.x,right:rule.x+rule.width,top:ys[0],bottom:ys.at(-1)!}] : []
   })
+  const visualRows = textRows.map(row => row.filter(word => {
+    const center = word.rect.x+word.rect.width/2
+    return word.visualRegion === undefined && !frames.some(frame => center >= frame.left && center <= frame.right && rowY(word) >= frame.top && rowY(word) <= frame.bottom)
+  })).filter(row => row.length)
   const textLeft = words.reduce((left, word) => /^\d+$/.test(word.text) ? left : Math.min(left, word.rect.x), Infinity)
   visualRows.forEach((row, lineIndex) => {
     // Columns need not share a baseline. Look at neighboring lines together:
@@ -909,7 +1060,8 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
     for (const [position, index] of rowGutters.entries()) {
       // Reject small islands; the prose check below also excludes numbers and notation.
       const ink = (start: number, end: number) => merged.slice(start, end).reduce((sum, interval) => sum + interval.right - interval.left, 0)
-      if (ink(rowGutters[position - 1] ?? 0, index) + medianHeight * .001 < medianHeight * 2 || ink(index, rowGutters[position + 1] ?? merged.length) + medianHeight * .001 < medianHeight * 2) continue
+      const laneInk = Math.min(ink(rowGutters[position - 1] ?? 0, index), ink(index, rowGutters[position + 1] ?? merged.length))
+      if (laneInk + medianHeight * .001 < medianHeight * 2) continue
       const center = (merged[index - 1].right + merged[index].left) / 2
       if (ruledBands.some(band => center > band.left && center < band.right && rowY(row[0]) >= band.top && rowY(row[0]) <= band.bottom)) continue
       if (neighbors.flat().some(word => word.textRunRect && word.textRunRect.x < center && word.textRunRect.x + word.textRunRect.width > center)) continue
@@ -918,7 +1070,7 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
         let start = Infinity, end = -Infinity, letters = 0
         for (const word of [...row].sort((a,b) => a.rect.x-b.rect.x)) {
           const rect = word.rect
-          if (rect.x < left - medianHeight * .2 || rect.x + rect.width > right + medianHeight * .2) continue
+          if (rect.height < medianHeight * .85 || rect.x < left - medianHeight * .2 || rect.x + rect.width > right + medianHeight * .2) continue
           if (rect.x-end > medianHeight * .8) { start = rect.x; letters = 0 }
           end = rect.x + rect.width
           letters += word.text.match(/\p{L}/gu)?.length || 0
@@ -927,7 +1079,7 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
         return false
       })
       if (!prose(-Infinity, merged[index-1].right) || !prose(merged[index].left, Infinity)) continue
-      candidateGaps.push({ left: merged[index - 1].right, right: merged[index].left, row: lineIndex })
+      candidateGaps.push({ left: merged[index - 1].right, right: merged[index].left, row: lineIndex, laneInk })
     }
   })
   // Seed with narrow gaps and intersect their empty corridors. Short lines
@@ -960,7 +1112,9 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
       }
       const typical = [...cluster.gaps].sort((a,b) => a.right-a.left-(b.right-b.left)).slice(0, Math.ceil(cluster.gaps.length / 2))
       const center = (edge(typical.map(gap => gap.left)) + edge(typical.map(gap => gap.right))) / 2
-      return {...cluster,center:Math.max(cluster.left,Math.min(cluster.right,center))}
+      // Ragged lines can put the modal edge outside the shared empty corridor.
+      const clearance = Math.min(gutterCorridor,(cluster.right-cluster.left)*.4)
+      return {...cluster,center:center <= cluster.left+clearance || center >= cluster.right-clearance ? cluster.center : center}
     })
     // A real gutter has substantially more support than conflicting text.
     // Page-wide whitespace alone can otherwise promote equation-number gaps
@@ -983,6 +1137,17 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
       }
       return bands.some(support => {
         if (support.length < 3) return false
+        // Aligned label/value rows also leave an empty corridor. Look for
+        // consecutive reading lines, or longer proof of prose at wider leading.
+        const leading = medianHeight * 2.25
+        const continuous = support.some((y, i) => i >= 2 && y - support[i - 1] <= leading && support[i - 1] - support[i - 2] <= leading)
+        if (!continuous) {
+          const fullRows = new Set(cluster.gaps.filter(gap => {
+            const y = rowY(visualRows[gap.row][0])
+            return y >= support[0] && y <= support.at(-1)! && gap.laneInk >= medianHeight * 11
+          }).map(gap => gap.row))
+          if (fullRows.size < 6) return false
+        }
         const band = visualRows.filter(row => rowY(row[0]) >= support[0] && rowY(row[0]) <= support.at(-1)!)
         return band.filter(row => row.some(word => (word.textRunRect || word.rect).x < cluster.center + corridor && (word.textRunRect || word.rect).x + (word.textRunRect || word.rect).width > cluster.center - corridor)).length <= Math.min(band.length * .25, support.length * .5)
       })
@@ -1041,12 +1206,21 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
   // captions into a visual block so selection can use geometry for the whole
   // block rather than accidentally traversing the rest of a column.
   const captionStart = (run: VisualRun): boolean => {
-    const first = [...run.words].sort((left, right) => left.rect.x - right.rect.x || left.order - right.order)[0]
-    const second = [...run.words].sort((left, right) => left.rect.x - right.rect.x || left.order - right.order)[1]
-      || (first && /^(?:Fig\.?|Figure|Table|TABLE|图|表)$/u.test(first.text) && words.filter(word=>word!==first&&Math.abs((word.baselineY??word.rect.y)-(first.baselineY??first.rect.y))<first.rect.height*.35&&word.rect.x>=first.rect.x+first.rect.width-first.rect.height*.1&&word.rect.x-first.rect.x-first.rect.width<first.rect.height*1.8).sort((a,b)=>a.rect.x-b.rect.x)[0])
-    return Boolean(first && second && /^(?:Fig\.?|Figure|Table|图|表)$/iu.test(first.text) && /^(?:\d+[.):]?|[IVXLCDM]+[.):]?|\d+\([a-z]\))$/iu.test(second.text))
+    const rtl = run.words.filter(word => word.rtl).length > run.words.length / 2
+    const readingOrder = (a: WordBox, b: WordBox) => (rtl ? -1 : 1) * (a.rect.x - b.rect.x) || a.order - b.order
+    const sorted = [...run.words].sort(readingOrder)
+    const first = sorted[0]
+    if (!first) return false
+    if (captionLabel(first.text)) return Boolean(captionLabel(sorted.map(word => word.text).join(' ')))
+    if (!captionMarkerPattern.test(first.text)) return false
+    const second = sorted[1] ?? words.filter(word => {
+      if (!captionNumberPattern.test(word.text) || Math.abs((word.baselineY ?? word.rect.y) - (first.baselineY ?? first.rect.y)) >= first.rect.height * .35) return false
+      const gap = rtl ? first.rect.x - word.rect.x - word.rect.width : word.rect.x - first.rect.x - first.rect.width
+      return gap >= -first.rect.height * .1 && gap < first.rect.height * 1.8
+    }).sort(readingOrder)[0]
+    return Boolean(second && captionNumberPattern.test(second.text) && captionLabel([...new Set([...sorted,second])].sort(readingOrder).map(word => word.text).join(' ')))
   }
-  const equationWords = new Set(visualRows.filter(row => {
+  const equationWords = new Set(textRows.filter(row => {
     const text = row.map(word => word.text).join(''), operators = text.match(/[=+−∑∫√×÷<>≤≥/]/gu)?.length || 0
     return operators >= 2 && operators / text.length >= .1 && columnBoundaries.some(boundary => row.some(word => word.rect.x + word.rect.width < boundary) && row.some(word => word.rect.x > boundary))
   }).flat())
@@ -1088,15 +1262,17 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
   const captionTextRight=words.reduce((right,word)=>/^\d+$/.test(word.text)?right:Math.max(right,word.rect.x+word.rect.width),-Infinity)
   const captionOwnership=new Map<WordBox,number|undefined>()
   for (const caption of runs.filter(captionStart)) {
-    const height=Math.max(...caption.words.map(word=>word.rect.height))
-    const spanning=caption.words.some(word=>word.columnAmbiguous) || columnBoundaries.some(boundary=>Math.abs(caption.right-boundary)<=height*2 && runs.some(other=>other!==caption&&!captionStart(other)&&Math.abs(other.baselineY-caption.baselineY)<height*.4&&other.left>=boundary-height*.3&&other.left-boundary<height*2))
+    const captionHeights=caption.words.filter(word=>/\p{L}/u.test(word.text)).map(word=>word.rect.height).sort((a,b)=>a-b)
+    const height=captionHeights[Math.floor(captionHeights.length/2)]||Math.max(...caption.words.map(word=>word.rect.height))
+    const letterCount=(run:VisualRun,accept:(word:WordBox)=>boolean)=>run.words.reduce((count,w)=>count+(/\p{L}/u.test(w.text)&&accept(w)?w.text.length:0),0)
+    const spanning=caption.words.some(word=>word.columnAmbiguous) || columnBoundaries.some(boundary=>Math.abs(caption.right-boundary)<=height*2 && runs.some(other=>other!==caption&&!captionStart(other)&&Math.abs(other.baselineY-caption.baselineY)<height*.4&&letterCount(other,w=>Math.abs(w.rect.height-height)<=height*.07)>=letterCount(other,()=>true)*.6&&other.left>=boundary-height*.3&&other.left-boundary<height*2))
     let bottom=caption.baselineY
     const members:WordBox[]=[]
     for(const run of [...runs].sort((a,b)=>a.baselineY-b.baselineY||a.left-b.left)) {
       if(run.baselineY<caption.baselineY-height*.4 || !spanning&&run.column!==caption.column)continue
       if(run.baselineY-bottom>height*1.8)break
       if(run!==caption&&captionStart(run)&&run.baselineY>caption.baselineY+height*.4)break
-      if(run.words.some(word=>word.rect.height>height*1.18))break
+      if(letterCount(run,w=>w.rect.height>height*1.08)>letterCount(run,()=>true)*.5)break
       if(!spanning&&Math.min(caption.right,run.right)-Math.max(caption.left,run.left)<=0)continue
       members.push(...run.words);bottom=Math.max(bottom,run.baselineY)
     }
@@ -1106,16 +1282,54 @@ export function textItemsToWordBoxes(items: TextItem[], styles: Record<string, P
       word.visualBlock=nextVisualBlock;captionOwnership.set(word,caption.column)
     });nextVisualBlock++ }
   }
+  // A full-width rule immediately beside a math cluster separates that display from column prose.
+  // Require math and visible ink on both sides of a gutter to avoid treating table rules or headers as equations.
+  for (const rule of openRules) {
+    if (ruledBands.some(band => rule.y >= band.top && rule.y <= band.bottom && Math.abs(band.left - rule.x) < medianHeight)) continue
+    const boundary = columnBoundaries.find(x => x - rule.x >= medianHeight * 7 && rule.x + rule.width - x >= medianHeight * 7)
+    if (boundary === undefined) continue
+    const rows = textRows.map(words => words.filter(word => word.visualRegion === undefined && !captionOwnership.has(word) &&
+      word.rect.x + word.rect.width > rule.x && word.rect.x < rule.x + rule.width)).filter(row => row.length)
+    for (const direction of [-1, 1]) {
+      const adjacent = rows.filter(row => (rowY(row[0]) - rule.y) * direction > 0)
+      if (direction < 0) adjacent.reverse()
+      const cluster: WordBox[] = []
+      let previous = rule.y
+      for (const row of adjacent) {
+        const y = rowY(row[0])
+        if (Math.abs(y - previous) > medianHeight * 2.1) break
+        const prose = row.filter(word => /^\p{L}{3,}$/u.test(word.text))
+        if (prose.length >= 3 && prose.reduce((width, word) => width + word.rect.width, 0) >= medianHeight * 6) break
+        cluster.push(...row)
+        previous = y
+      }
+      if (!cluster.some(word => equationWords.has(word)) ||
+        !cluster.some(word => word.rect.x + word.rect.width < boundary - medianHeight * 2) ||
+        !cluster.some(word => word.rect.x > boundary + medianHeight * 2)) continue
+      const equation = { top: Math.min(...cluster.map(word => word.rect.y)), bottom: Math.max(...cluster.map(word => word.rect.y + word.rect.height)) }
+      for (const word of cluster) {
+        word.ruledEquation = equation
+        word.visualBlock = nextVisualBlock
+        word.columnAmbiguous = true
+      }
+      nextVisualBlock++
+    }
+  }
   for (const region of override?.spanningRegions || []) {
     if (!Number.isFinite(region.top) || !Number.isFinite(region.bottom) || region.bottom <= region.top) continue
     const regionWords = words.filter((word) => word.rect.y < region.bottom && word.rect.y + word.rect.height > region.top)
     if (!regionWords.length) continue
-    regionWords.forEach((word) => { word.visualBlock = nextVisualBlock })
+    regionWords.forEach((word) => { word.visualBlock = nextVisualBlock; delete word.ruledEquation })
     nextVisualBlock += 1
   }
   const ordered = columns.flatMap((column) => column.runs
     .sort((left, right) => left.baselineY - right.baselineY || left.left - right.left)
     .flatMap((run) => run.words.filter(word => word.rtl).length > run.words.length / 2 ? [...run.words].reverse() : run.words))
+  for (const [cap, first] of dropped) {
+    if (first.column !== cap.column) continue
+    ordered.splice(ordered.indexOf(cap), 1)
+    ordered.splice(ordered.indexOf(first), 0, cap)
+  }
   // Keep whitespace out of column/paragraph detection, but give a real inline
   // gap its own caret interval. This also covers PDF.js synthetic space items.
   for (const line of lines) {

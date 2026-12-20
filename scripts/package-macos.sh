@@ -103,6 +103,7 @@ if codesign --verify --deep --strict "$app_bundle" >/dev/null 2>&1; then
   if codesign -dv --verbose=4 "$app_bundle" 2>&1 | grep -q 'Signature=adhoc'; then signing_mode='ad-hoc (internal testing only)'; fi
 else
   codesign --force --deep --sign - "$app_bundle"
+  codesign --force --sign - --entitlements resources/entitlements.mac.plist "$app_bundle"
   signing_mode='ad-hoc (internal testing only)'
 fi
 codesign --verify --deep --strict "$app_bundle"
