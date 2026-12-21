@@ -31,7 +31,16 @@ export function DocumentArchives({ snapshot, onRestore }: { snapshot: DocumentTa
     finally { setBusy(false); setOpen(true) }
   }
   return <div className="document-archives" ref={root} onKeyDown={event => { if (open && event.key === 'Escape') { event.stopPropagation(); close() } }}>
-    <button type="button" ref={trigger} className="window-manager-heading" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(value => !value)}><span className="windows-glyph" aria-hidden="true" /><span className="button-label">{ui('ui.documentTabs')}</span><em>{snapshot.documents.length}</em></button>
+    <button type="button" ref={trigger} className="window-manager-heading" aria-label={ui('archives.title')}
+      aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(value => !value)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M4.5 12 3.3 5.7a1 1 0 0 1 .8-1.2L13 2.7l1.7 8.5" fill="var(--theme-accent-soft)" />
+        <path d="M7 12V4.5A1.5 1.5 0 0 1 8.5 3H16l4 4v5Z" fill="var(--archive-paper)" />
+        <path d="M15.5 3.5V7H19M10 8h3" />
+        <path d="M3 11h18a1 1 0 0 1 1 1.1l-1 7.4a2 2 0 0 1-2 1.7H5a2 2 0 0 1-2-1.7l-1-7.4A1 1 0 0 1 3 11Z" fill="currentColor" />
+        <path d="M9 15.5h6" stroke="var(--archive-paper)" strokeWidth="2" />
+      </svg>
+    </button>
     {open && <div ref={floating.ref} style={floating.style && { ...floating.style, position: 'fixed', maxHeight: 'var(--floating-max-height)' }}
       className="document-archives-popover" role="dialog" aria-labelledby="document-archives-title" aria-busy={busy}>
       <header {...floating.dragHandlers}><h2 id="document-archives-title">{ui('archives.title')}</h2><button type="button" onClick={close} aria-label={ui('ui.close')}>×</button></header>

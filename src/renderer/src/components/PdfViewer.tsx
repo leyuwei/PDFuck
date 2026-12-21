@@ -28,7 +28,6 @@ import type { TextItem } from 'pdfjs-dist/types/src/display/api'
 import type { AnnotationRecord, AnnotationReply, CanvasAction, EditableTextRegion, ImageDraft, ImageObjectRecord, PdfBookmark, PdfPoint, PdfRect, TextObjectRecord, TextSelection, TextStyle, Tool, ViewMode } from '../types'
 import { normalizeRect, rectUnion } from '../lib/geometry'
 import { detectPageVisuals, isolateVisualWords, pageGraphics, type PageVisual } from '../lib/page-visuals'
-import { annotationOperationsFilter } from '../lib/pdf-annotation-render'
 import { PdfFormFields } from './PdfFormFields'
 import { figureContentBounds, renderFigureRegion } from '../lib/figure-region'
 import { adjustCropRect, protectCropBounds, type CropHandle } from '../lib/crop-geometry'
@@ -55,7 +54,7 @@ import { bindTextSelectionToPage, bodySelectionBetween, mergePageTextSelections,
 import { translationContextForSelection } from '../lib/automatic-annotation-context'
 import { t, translateUiText, ui, useInterfaceLanguage } from '../lib/i18n'
 import { shortcutLabel } from '../lib/platform-shortcuts'
-import type { AutomaticAnnotationSourcePage } from '../lib/automatic-annotation'
+import { reviewPageText, type AutomaticAnnotationSourcePage } from '../lib/automatic-annotation'
 import { automaticPageContext, type AutomaticAnnotationContextRequest, type AutomaticAnnotationContextResult } from '../lib/automatic-annotation-context'
 import { annotationSourceForPage, type AnnotationSourcePassage } from '../lib/annotation-source'
 import { bookmarkLinesFromWords, recognizeBookmarkCandidates, type BookmarkRecognitionOptions, type RecognizedBookmark } from '../lib/bookmark-recognition'
@@ -947,15 +946,26 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
     const paint = async () => {
       if (cancelled) return
       setRenderFailed(false)
-      const operationsFilter = overlaidAnnotationIds ? annotationOperationsFilter(await page.getOperatorList({annotationMode:AnnotationMode.ENABLE}),overlaidAnnotationIds.split(','),OPS) : undefined
-      if (cancelled) return
+      // PDF.js optimizes the render queue, so getOperatorList indices cannot
+      // reliably identify native appearances. Hide by PDF object ID instead.
+      if (overlaidAnnotationIds) {
+        const ids = new Set(overlaidAnnotationIds.split(','))
+        if (ids.delete('direct')) {
+          // Inline dictionaries have no PDF reference. PDF.js assigns their IDs.
+          for (const entry of await page.getAnnotations({ intent: 'display' })) {
+            if (entry.id.startsWith('annot_') && ['Highlight','Underline','StrikeOut','Text','Caret'].includes(entry.subtype)) ids.add(entry.id)
+          }
+          if (cancelled) return
+        }
+        for (const id of ids) document.annotationStorage.setValue(id, { noView: true })
+      }
       const target = canvas.dataset.rendered ? window.document.createElement('canvas') : canvas
       const render = async (scale: number) => {
         target.width = Math.max(1, Math.floor(viewport.width * scale))
         target.height = Math.max(1, Math.floor(viewport.height * scale))
         const context = target.getContext('2d', { alpha: false })
         if (!context) throw new Error('pdf.pageRenderFailed')
-        task = page.render({ canvas: target, canvasContext: context, viewport, transform: scale === 1 ? undefined : [scale, 0, 0, scale, 0, 0], annotationMode: AnnotationMode.ENABLE, operationsFilter })
+        task = page.render({ canvas: target, canvasContext: context, viewport, transform: scale === 1 ? undefined : [scale, 0, 0, scale, 0, 0], annotationMode: overlaidAnnotationIds ? AnnotationMode.ENABLE_STORAGE : AnnotationMode.ENABLE })
         await task.promise
       }
       try {
@@ -992,7 +1002,7 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
       if (!cancelled && error?.name !== 'RenderingCancelledException') setRenderFailed(true)
     })
     return () => { cancelled = true; task?.cancel() }
-  }, [page, renderEligible, renderZoom, overlaidAnnotationIds, paintAttempt, schedulePaint, nativePreferred, rangeSource, pageIndex])
+  }, [document, page, renderEligible, renderZoom, overlaidAnnotationIds, paintAttempt, schedulePaint, nativePreferred, rangeSource, pageIndex])
   useEffect(() => {
     const canvas = canvasRef.current
     return () => { if (canvas) canvas.width = canvas.height = 0; page?.cleanup() }
@@ -1435,15 +1445,17 @@ export const PdfViewer = forwardRef<ViewerHandle, ViewerProps>(function PdfViewe
   const [crossSelecting, setCrossSelecting] = useState(false)
   const crossSelection = useMemo(() => mergePageTextSelections(crossSelecting ? dragPageSelections : pageSelections), [crossSelecting, dragPageSelections, pageSelections])
   const selectionAnchorRef = useRef<PageTextPosition | undefined>(undefined)
-  const nativeAnnotationIdsRef = useRef({ data, pages: new Map<number, Set<string>>() })
-  if (nativeAnnotationIdsRef.current.data !== data) nativeAnnotationIdsRef.current = { data, pages: new Map() }
-  const nativeAnnotationIds = nativeAnnotationIdsRef.current.pages
-  for (const { pageIndex, pdfAnnotationId } of annotations) {
-    if (!pdfAnnotationId) continue
-    let ids = nativeAnnotationIds.get(pageIndex)
-    if (!ids) nativeAnnotationIds.set(pageIndex, ids = new Set())
-    ids.add(pdfAnnotationId)
-  }
+  // The canvas belongs to the loaded bytes. Keep hiding their original marks
+  // even after deletion, and never repaint for IDs created only in the overlay.
+  const nativeAnnotationIds = useMemo(() => {
+    const pages = new Map<number, Set<string>>()
+    for (const { pageIndex, pdfAnnotationId } of annotations) {
+      let ids = pages.get(pageIndex)
+      if (!ids) pages.set(pageIndex, ids = new Set())
+      ids.add(pdfAnnotationId ?? 'direct')
+    }
+    return pages
+  }, [data])
   const [selectionCancelToken, setSelectionCancelToken] = useState(0)
   const wordMapsRef = useRef(new Map<number, WordBox[]>())
   const visualMapsRef = useRef(new Map<number, PageVisual[]>())
@@ -2078,16 +2090,17 @@ export const PdfViewer = forwardRef<ViewerHandle, ViewerProps>(function PdfViewe
     finally{if(run===grammarRun.current)setGrammarProgress(undefined)}
   }
 
-  const documentText = async () => (await pageSnapshots()).map((page) => `--- Page ${page.pageIndex + 1} ---\n${page.text}`).join('\n\n')
+  const documentText = async () => (await autoAnnotationPages()).map((page) => `--- Page ${page.pageIndex + 1} ---\n${reviewPageText(page.words)}`).join('\n\n')
   const autoAnnotationPages = useCallback(async (pageIndices?: number[]): Promise<AutomaticAnnotationSourcePage[]> => {
     if (!document) return []
     const pages: AutomaticAnnotationSourcePage[] = []
     for (const pageIndex of pageIndices || Array.from({ length: document.numPages }, (_, index) => index)) {
       if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= document.numPages) continue
-      pages.push({ pageIndex, words: await wordsForPage(pageIndex) })
+      const words = await readAnalysisPage(pageIndex, () => wordsForPage(pageIndex))
+      if (words) pages.push({ pageIndex, words })
     }
     return pages
-  }, [document, wordsForPage])
+  }, [document, readAnalysisPage, wordsForPage])
   const automaticAnnotationContext = useCallback(async (request: AutomaticAnnotationContextRequest, level: number): Promise<AutomaticAnnotationContextResult> => {
     if (!document || !request.anchors.length) return { issue: 'no-text' }
     const anchors = new Map<number, PdfRect[]>()

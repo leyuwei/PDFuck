@@ -1,7 +1,7 @@
 import { RatioInput } from './RatioInput'
 import { PickerChevron } from './PickerChevron'
 import { AnnotationEditSplit } from './AnnotationEditSplit'
-import { normalizeCopiedText } from '../lib/clipboard-text'
+import { normalizeLabSelection } from '../lib/clipboard-text'
 import { addTextStyle, loadAddTextStyle, saveAddTextStyle } from '../lib/text-preferences'
 import { ReleaseNotes } from './ReleaseNotes'
 import { useFloatingWindow } from '../lib/floating-window'
@@ -90,7 +90,7 @@ export function AnnotationDialog({ state, onCancel, onSubmit, aiSuggestionsEnabl
         {state.sourceLoading ? <p className="annotation-source-empty">{ui('ui.annotationSourceLoading')}</p>
           : state.source?.length ? state.source.map(passage => <div className="annotation-source-passage" key={passage.pageIndex}>
             <small>{ui('ui.page')} {passage.pageIndex + 1}{passage.nearby && <> · {ui('ui.annotationNearbyText')}</>}</small>
-            {passage.pieces.length ? <p dir="auto">{passage.pieces.map((piece, index) => piece.selected ? <mark key={index}>{normalizeCopiedText(piece.text.replace(/^\n+|\n+$/g,' '),true)}</mark> : <span key={index}>{normalizeCopiedText(piece.text.replace(/^\n+|\n+$/g,' '),true)}</span>)}</p>
+            {passage.pieces.length ? <p dir="auto">{passage.pieces.map((piece, index) => piece.selected ? <mark key={index}>{normalizeLabSelection(piece.text.replace(/^\n+|\n+$/g,' '),true)}</mark> : <span key={index}>{normalizeLabSelection(piece.text.replace(/^\n+|\n+$/g,' '),true)}</span>)}</p>
               : <p className="annotation-source-empty">{ui('ui.annotationSourceEmpty')}</p>}
           </div>) : <p className="annotation-source-empty">{ui('ui.annotationSourceEmpty')}</p>}
       </div>

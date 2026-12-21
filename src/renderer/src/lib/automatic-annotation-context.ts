@@ -1,5 +1,6 @@
 import type { AnnotationKind, PdfRect, TextSelection } from '../types'
-import { normalizeCopiedText } from './clipboard-text'
+import { normalizeLabSelection } from './clipboard-text'
+import { blockText } from './automatic-annotation'
 import type { WordBox } from './text-layout'
 
 export const MIN_AUTOMATIC_CONTEXT_LEVEL = 1
@@ -62,15 +63,6 @@ function median(values: number[]): number {
   return ordered[Math.floor(ordered.length / 2)]
 }
 
-function contextText(words: WordBox[]): string {
-  let value = ''
-  words.forEach((word, index) => {
-    if (index) value += words[index - 1].lineBreakAfter ? '\n' : ' '
-    value += word.text
-  })
-  return normalizeCopiedText(value)
-}
-
 /**
  * Select surrounding text in the same reconstructed reading flow as an
  * annotation. Free-position notes deliberately require a nearby text run;
@@ -100,6 +92,7 @@ export function automaticPageContext(words: WordBox[], rects: PdfRect[], kind: A
     ? anchorWords[0].visualBlock
     : undefined
   const eligibleIndexes = words.flatMap((word, index) => {
+    if (!anchorWords.some(anchor => anchor.visualRegion === word.visualRegion && anchor.tableCell === word.tableCell)) return []
     if (commonColumn !== undefined) return word.column === commonColumn ? [index] : []
     if (commonVisualBlock !== undefined) return word.visualBlock === commonVisualBlock ? [index] : []
     return [index]
@@ -115,13 +108,13 @@ export function automaticPageContext(words: WordBox[], rects: PdfRect[], kind: A
     if (end < eligibleIndexes.length - 1) end += 1
   }
   const selected = eligibleIndexes.slice(start, end + 1).map((index) => words[index])
-  const text = contextText(selected)
+  const text = blockText(selected)
   return text ? { text } : { issue: 'no-text' }
 }
 
 /** Add compact same-column context only when the selection maps to one PDF word. */
 export function translationContextForSelection(words: WordBox[], selection: TextSelection): string | undefined {
-  const source = normalizeCopiedText(selection.text)
+  const source = normalizeLabSelection(selection.text)
   if (!source || source.length > 64 || /\s/u.test(source)) return undefined
   const anchors = words.filter((word) => selection.rects.some((rect) => overlapArea(word.rect, rect) > 0))
   if (anchors.length !== 1) return undefined

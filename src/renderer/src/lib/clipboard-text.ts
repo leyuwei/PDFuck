@@ -27,3 +27,9 @@ export function normalizeCopiedText(value: string, preserveEdgeWhitespace = fals
   if (!normalized && /^[\t\u00a0 ]+$/u.test(value)) return value.replace(/\u00a0/g, ' ')
   return `${value.match(/^[\t\u00a0 ]+/u)?.[0] || ''}${normalized}${value.match(/[\t\u00a0 ]+$/u)?.[0] || ''}`.replace(/\u00a0/g, ' ')
 }
+
+/** PDF selections flatten line breaks into spaces. Keep printed compound hyphens for Lab. */
+export function normalizeLabSelection(value: string, preserveEdgeWhitespace = false): string {
+  const joined = value.replace(/([\p{L}\p{M}\p{N}][-‐‑\u00ad])\s+(?=[\p{L}\p{N}])/gu, '$1')
+  return normalizeCopiedText(joined, preserveEdgeWhitespace)
+}

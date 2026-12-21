@@ -65,17 +65,11 @@ async function main() {
           const rect = selector => document.querySelector(selector).getBoundingClientRect()
           const centerY = box => (box.top + box.bottom) / 2
           const title = rect('.titlebar'), tab = rect('.window-tab'), badge = rect('.window-tab-icon'), name = rect('.window-tab-name'), row = rect('.window-manager-bar')
-          const counter = document.querySelector('.window-manager-heading em'), original = counter.textContent
-          const counts = ['1', '12', '123'].map(value => {
-            counter.textContent = value
-            const box = counter.getBoundingClientRect(), range = document.createRange(); range.selectNodeContents(counter)
-            const text = range.getBoundingClientRect()
-            return { value, dx: Math.abs((text.left + text.right - box.left - box.right) / 2), dy: Math.abs(centerY(text) - centerY(box)), fits: text.left >= box.left && text.right <= box.right && text.top >= box.top - 1 && text.bottom <= box.bottom + 1 }
-          }); counter.textContent = original
-          return { controls: [...document.querySelectorAll('.window-controls button')].map(el => { const box = el.getBoundingClientRect(); return [Math.abs(box.top - title.top), Math.abs(box.bottom - title.bottom)] }), counts, badgeGap: Math.min(badge.top - tab.top, tab.bottom - badge.bottom), badgeAlignment: Math.abs(centerY(badge) - centerY(name)), rowGap: Math.min(tab.top - row.top, row.bottom - tab.bottom) }
+          const archive = rect('.window-manager-heading'), glyph = rect('.window-manager-heading svg')
+          return { controls: [...document.querySelectorAll('.window-controls button')].map(el => { const box = el.getBoundingClientRect(); return [Math.abs(box.top - title.top), Math.abs(box.bottom - title.bottom)] }), archiveAlignment: Math.abs(centerY(archive) - centerY(glyph)), badgeGap: Math.min(badge.top - tab.top, tab.bottom - badge.bottom), badgeAlignment: Math.abs(centerY(badge) - centerY(name)), rowGap: Math.min(tab.top - row.top, row.bottom - tab.bottom) }
         })
         assert.ok(geometry.controls.every(gaps => gaps.every(gap => gap <= 1)), JSON.stringify(geometry))
-        assert.ok(geometry.counts.every(count => count.fits && count.dx <= 1 && count.dy <= 1.5), JSON.stringify(geometry))
+        assert.ok(geometry.archiveAlignment <= 1, JSON.stringify(geometry))
         assert.ok(geometry.badgeGap >= 5 && geometry.rowGap >= 5 && geometry.badgeAlignment <= 1, JSON.stringify(geometry))
         for (let module = 0; module < 4; module++) {
           await navigate(module)

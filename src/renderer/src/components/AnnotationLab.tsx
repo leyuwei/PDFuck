@@ -12,7 +12,7 @@ import {
   type AiLanguage, type AiSettings, type AiStreamProgress, type AutomaticAnnotationIssueType, type FullReviewDocument, type FullReviewSendMode
 } from '../lib/ai-polish'
 import { sourceAiLanguage, type ResponseLanguage } from '../lib/ai-response-language'
-import { normalizeCopiedText } from '../lib/clipboard-text'
+import { normalizeLabSelection } from '../lib/clipboard-text'
 import { t as message, translateUiText, ui, useInterfaceLanguage, type TranslationKey } from '../lib/i18n'
 import { shortcutLabel } from '../lib/platform-shortcuts'
 import { isImeCompositionKey, isTextEntryEvent } from '../lib/keyboard-input'
@@ -358,7 +358,7 @@ export function AnnotationLab({ pageCount = 0, sourceTarget, pdfAvailable = true
   const automaticPauseRequested = useRef(false)
   const automaticResume = useRef<(() => void) | undefined>(undefined)
   const automaticDecision = useRef<((decision: AutomaticAnnotationDecision) => void) | undefined>(undefined)
-  const normalizedSelection = sourceTarget ? sourceTarget.source.slice(sourceTarget.start, sourceTarget.end) : normalizeCopiedText(selection?.text || '')
+  const normalizedSelection = sourceTarget ? sourceTarget.source.slice(sourceTarget.start, sourceTarget.end) : normalizeLabSelection(selection?.text || '')
   const selectedLanguage = useMemo(() => sourceAiLanguage(normalizedSelection) ?? 'source', [normalizedSelection])
   const selectedSuggestionContext = useMemo(() => contexts.map(context => context.text).join('\n'), [contexts])
   const suggestionText = selectedSuggestionContext || (automaticContextEnabled && automaticContext?.text) || ''
@@ -561,7 +561,7 @@ export function AnnotationLab({ pageCount = 0, sourceTarget, pdfAvailable = true
     const scopedSelection = !sourceTarget && automaticScope === 'selection' && selection ? copySelection(selection) : undefined
     const sourceScope = sourceTarget ? { start: automaticScope === 'selection' ? sourceTarget.start : 0, end: automaticScope === 'selection' ? sourceTarget.end : sourceTarget.source.length } : undefined
     let sourceBodyEnd = sourceTarget?.source.length || 0
-    if (automaticScope === 'selection' && (sourceTarget ? !normalizedSelection.trim() : !scopedSelection || !normalizeCopiedText(scopedSelection.text))) {
+    if (automaticScope === 'selection' && (sourceTarget ? !normalizedSelection.trim() : !scopedSelection || !normalizeLabSelection(scopedSelection.text))) {
       setAutomaticError(t("ui.selectTextInThePdfFirst")); return
     }
     const runId = ++automaticRunId.current

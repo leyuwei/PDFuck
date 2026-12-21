@@ -12,6 +12,8 @@ const { chromium } = require('playwright')
 const root = path.resolve(__dirname, '../..')
 const release = path.join(root, 'release')
 const resize = process.argv.includes('--resize')
+const release240 = process.argv.includes('--2.4.0')
+const hyphenRevision = release240 && process.argv.includes('--hyphens')
 const release233 = process.argv.includes('--2.3.3')
 const release232 = process.argv.includes('--2.3.2')
 const release231 = process.argv.includes('--2.3.1')
@@ -24,13 +26,13 @@ const memoryUiRevision = release230 && process.argv.includes('--memory-ui')
 const windowResizeRevision = release230 && process.argv.includes('--window-resize')
 const fixedPromptsRevision = release230 && process.argv.includes('--fixed-prompts')
 const dialogLayoutRevision = release230 && process.argv.includes('--dialog-layout')
-const output = path.join(root, 'tests/output', release233 ? 'release-2.3.3' : release232 ? 'release-2.3.2' : release231 ? 'release-2.3.1'
+const output = path.join(root, 'tests/output', hyphenRevision ? 'release-2.4.0-hyphens' : release240 ? 'release-2.4.0' : release233 ? 'release-2.3.3' : release232 ? 'release-2.3.2' : release231 ? 'release-2.3.1'
   : dialogLayoutRevision ? 'release-2.3.0-dialog-layout'
   : fixedPromptsRevision ? 'release-2.3.0-fixed-prompts'
   : windowResizeRevision ? 'release-2.3.0-window-resize'
   : memoryUiRevision ? 'release-2.3.0-memory-ui'
   : release230 ? 'release-2.3.0' : resize ? 'release-2.2.4-resize' : 'release-2.2.4')
-const version = release233 ? '2.3.3' : release232 ? '2.3.2' : release231 ? '2.3.1' : release230 ? '2.3.0' : '2.2.4'
+const version = release240 ? '2.4.0' : release233 ? '2.3.3' : release232 ? '2.3.2' : release231 ? '2.3.1' : release230 ? '2.3.0' : '2.2.4'
 const prefix = `PDFuck-${version}-Windows`
 const [installer, portable, unpacked, blockmap, update] = [
   `${prefix}-Setup.exe`, `${prefix}.exe`, 'win-unpacked/PDFuck.exe', `${prefix}-Setup.exe.blockmap`, 'latest.yml'
@@ -62,10 +64,12 @@ async function portableSmoke() {
     if (resize) await page.locator('.pdf-page canvas[data-rendered="true"]').first().waitFor({ timeout:10000 })
     const guide = page.locator('.guide-card header button')
     if (await guide.isVisible()) await guide.click()
-    await page.locator('.about-trigger').click()
-    const header = page.locator('.about-dialog > header')
-    assert.ok(Math.abs((await header.boundingBox()).height - 33) < 1)
-    await header.locator('button').click()
+    if (!release240) {
+      await page.locator('.about-trigger').click()
+      const header = page.locator('.about-dialog > header')
+      assert.ok(Math.abs((await header.boundingBox()).height - 33) < 1)
+      await header.locator('button').click()
+    }
     if (resize) {
       await page.locator('.nav-rail > button').nth(1).click()
       await page.locator('.document-memo-launch').click()
@@ -86,7 +90,7 @@ async function portableSmoke() {
       setTimeout(() => reject(new Error('Portable app did not exit')), 8000).unref()
     })])
     assert.equal(code, 0)
-    return { launched: true, compactHeading: true, ...(resize ? { memoResized:true } : {}) }
+    return { launched: true, ...(release240 ? { version } : { compactHeading: true }), ...(resize ? { memoResized:true } : {}) }
   } finally {
     await browser?.close().catch(() => {})
     if (child?.exitCode === null) child.kill()
@@ -134,9 +138,15 @@ async function main() {
   const yaml = fs.readFileSync(update, 'utf8')
   assert.ok(yaml.split(/\r?\n/).includes('version: ' + version))
   assert.ok(yaml.includes(path.basename(installer)) && yaml.includes(hash(fs.readFileSync(installer), 'sha512', 'base64')))
-  const source = JSON.parse(fs.readFileSync(path.join(output, release233 || release232 || release231 || release230 ? 'source/ui.json' : resize ? 'source/results.json' : 'source/results-table-original.json'), 'utf8'))
-  const packaged = JSON.parse(fs.readFileSync(path.join(output, release233 || release232 || release231 || release230 ? 'packaged/ui.json' : 'packaged/results.json'), 'utf8'))
-  if (release233) {
+  const source = JSON.parse(fs.readFileSync(path.join(output, release240 || release233 || release232 || release231 || release230 ? 'source/ui.json' : resize ? 'source/results.json' : 'source/results-table-original.json'), 'utf8'))
+  const packaged = JSON.parse(fs.readFileSync(path.join(output, release240 || release233 || release232 || release231 || release230 ? 'packaged/ui.json' : 'packaged/results.json'), 'utf8'))
+  if (hyphenRevision) {
+    assert.deepEqual(source, {version,layouts:10,archiveHint:true,compound:true,filtered:true})
+    assert.deepEqual(packaged, source)
+  } else if (release240) {
+    assert.deepEqual(source, {version,layouts:10,stableCanvas:true,reopened:true,externalQuote:true})
+    assert.deepEqual(packaged, source)
+  } else if (release233) {
     assert.deepEqual(source, {version, layouts:10, resized:true, metadata:true, dates:true, restart:true, customDates:true, fonts:true, pdfa:true, protection:true})
     assert.deepEqual(packaged, source)
   } else if (release232) {
@@ -227,7 +237,7 @@ async function main() {
     const data = fs.readFileSync(file)
     return { file, bytes:data.length, sha256:hash(data), ...binaries[index] }
   })
-  const report = { product:'PDFuck', version, ...(resize ? { revision:'floating-window-resize' } : {}),
+  const report = { product:'PDFuck', version, ...(hyphenRevision ? { revision:'lab-hyphens-and-archive-icon' } : {}), ...(resize ? { revision:'floating-window-resize' } : {}),
     ...(floating ? { revision: 'floating-window-layout', floating } : {}),
     ...(annotation ? { revision: 'annotation-suggestion-layout', annotation } : {}),
     ...(caret ? { revision: 'pdf-text-caret', caret } : {}),

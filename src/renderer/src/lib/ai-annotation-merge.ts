@@ -61,7 +61,8 @@ export function planAiAnnotationWrites(existing: ExistingAiAnnotation[], incomin
       const local=source.filter(node=>node.request.pageIndex===pageIndex),base=group.find(node=>node.id&&node.request.pageIndex===pageIndex)
       const kind=!revisions.length&&winner.request.kind==='note'&&local.some(node=>!['note','insert'].includes(node.request.kind))?'highlight':winner.request.kind
       const isPoint=local.every(node=>pointOnly(node.request))
-      const rects=isPoint?[]:mergedRects(local.flatMap(node=>anchors(node.request)))
+      // A single selection is already ordered by reading flow, including column breaks and RTL.
+      const rects = isPoint ? [] : local.length === 1 ? anchors(local[0].request) : mergedRects(local.flatMap(node=>anchors(node.request)))
       const point=['note','insert'].includes(kind)?local.at(-1)!.request.point||{x:rects[0].x,y:rects[0].y}:undefined
       const request: AddAnnotationRequest={...winner.request,pageIndex,kind,rects,point,content,reason,groupId,aiRevision:Boolean(revisions.length)}
       const old=base?.request

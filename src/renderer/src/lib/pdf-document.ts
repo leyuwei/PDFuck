@@ -152,7 +152,7 @@ function pageGeometry(page: PDFPage): PageGeometry {
 }
 
 function subtypeFor(kind: AnnotationKind): string {
-  if (kind === 'ai_polish') return 'Text'
+  if (kind === 'ai_polish') return 'Highlight'
   if (kind === 'note') return 'Text'
   if (kind === 'insert') return 'Caret'
   if (kind === 'underline') return 'Underline'
@@ -201,12 +201,14 @@ function removeOcrLayer(page: PDFPage): void {
 
 const ANNOTATION_KINDS = new Set<AnnotationKind>(['highlight', 'note', 'replace', 'insert', 'delete', 'underline', 'ai_polish'])
 
+interface HistoryEntry { bytes: Uint8Array<ArrayBufferLike>; annotationsOnly: boolean }
+
 export class PdfDocumentModel {
   private document!: PDFDocument
   private currentBytes: Uint8Array<ArrayBufferLike> = new Uint8Array()
   private savedBytes: Uint8Array<ArrayBufferLike> = new Uint8Array()
-  private undoStack: Uint8Array<ArrayBufferLike>[] = []
-  private redoStack: Uint8Array<ArrayBufferLike>[] = []
+  private undoStack: HistoryEntry[] = []
+  private redoStack: HistoryEntry[] = []
   private savedRevision = 0
   private customModified?: Uint8Array<ArrayBufferLike>
   private externallyDirty = false
@@ -252,7 +254,7 @@ export class PdfDocumentModel {
     if (sameBytes(next, this.currentBytes)) return
     const candidate = await PDFDocument.load(next, { updateMetadata: false })
     if (candidate.getPageCount() !== this.pageCount) throw new Error('form.invalidField')
-    this.undoStack.push(this.bytes); this.trimHistory(this.undoStack); this.redoStack = []
+    this.recordHistory()
     this.document = candidate; this.currentBytes = Uint8Array.from(next)
     this.dirty = this.externallyDirty || !sameBytes(next, this.savedBytes)
   }
@@ -341,50 +343,52 @@ export class PdfDocumentModel {
     // Serialize before touching the live model; a failed page cannot leave a partial result.
     const next = Uint8Array.from(await candidate.save({ useObjectStreams: false, addDefaultPage: false }))
     signal?.throwIfAborted()
-    this.undoStack.push(Uint8Array.from(this.currentBytes)); this.trimHistory(this.undoStack); this.redoStack = []
+    this.recordHistory()
     this.document = candidate; this.currentBytes = next
     this.dirty = this.externallyDirty || !sameBytes(next, this.savedBytes)
   }
 
-  private trimHistory(stack: Uint8Array<ArrayBufferLike>[]): void {
+  private trimHistory(stack: HistoryEntry[]): void {
     while (stack.length > MAX_HISTORY_ENTRIES) stack.shift()
-    let total = stack.reduce((sum, bytes) => sum + bytes.byteLength, 0)
-    while (stack.length > 1 && total > MAX_HISTORY_BYTES) total -= stack.shift()!.byteLength
+    let total = stack.reduce((sum, { bytes }) => sum + bytes.byteLength, 0)
+    while (stack.length > 1 && total > MAX_HISTORY_BYTES) total -= stack.shift()!.bytes.byteLength
   }
 
-  private async commit(): Promise<void> {
+  private recordHistory(annotationsOnly = false) {
+    this.undoStack.push({ bytes: this.currentBytes, annotationsOnly })
+    this.trimHistory(this.undoStack)
+    this.redoStack = []
+  }
+
+  private async commit(annotationsOnly = false): Promise<void> {
     // Internal byte snapshots are replaced as a unit; bytes exposed to other
     // callers are copied by the getter.
     const previous = this.currentBytes
     const next = await this.document.save({ useObjectStreams: false, addDefaultPage: false })
-    if (!sameBytes(previous, next)) {
-      this.undoStack.push(previous)
-      this.trimHistory(this.undoStack)
-      this.redoStack = []
-    }
+    if (!sameBytes(previous, next)) this.recordHistory(annotationsOnly)
     this.currentBytes = next
     this.dirty = this.externallyDirty || !sameBytes(this.currentBytes, this.savedBytes)
   }
 
   private async restoreHistory(bytes: Uint8Array<ArrayBufferLike>): Promise<void> {
+    this.document = await PDFDocument.load(bytes, { updateMetadata: false })
     this.currentBytes = bytes
-    this.document = await PDFDocument.load(this.currentBytes, { updateMetadata: false })
     this.dirty = this.externallyDirty || !sameBytes(this.currentBytes, this.savedBytes)
   }
 
-  async undo(): Promise<void> {
-    const previous = this.undoStack.pop()
-    if (!previous) return
-    this.redoStack.push(this.currentBytes); this.trimHistory(this.redoStack)
-    await this.restoreHistory(previous)
+  private async stepHistory(from: HistoryEntry[], to: HistoryEntry[]) {
+    const entry = from.at(-1)
+    if (!entry) return
+    const bytes = this.currentBytes
+    await this.restoreHistory(entry.bytes)
+    from.pop()
+    to.push({ bytes, annotationsOnly: entry.annotationsOnly })
+    this.trimHistory(to)
+    return { annotationsOnly: entry.annotationsOnly }
   }
 
-  async redo(): Promise<void> {
-    const next = this.redoStack.pop()
-    if (!next) return
-    this.undoStack.push(this.currentBytes); this.trimHistory(this.undoStack)
-    await this.restoreHistory(next)
-  }
+  undo() { return this.stepHistory(this.undoStack, this.redoStack) }
+  redo() { return this.stepHistory(this.redoStack, this.undoStack) }
 
   hasLegacyAnnotationRichText(): boolean {
     return this.annotationEntries().some(({dict}) => legacyAnnotationText(this.document, dict))
@@ -1280,7 +1284,7 @@ export class PdfDocumentModel {
       }
       byPage.forEach((indices,page)=>indices.sort((a,b)=>b-a).forEach(index=>page.node.Annots()?.remove(index)))
       const ids = writes.map(write=>write.unchanged?write.id!:this.appendAnnotation(this.prepareAnnotation(write.request),write.id,write.id ? records.find(r=>r.id===write.id)?.createdAt : undefined))
-      if (changed.length) await this.commit()
+      if (changed.length) await this.commit(true)
       return ids
     } catch (error) {
       this.undoStack = undoStack; this.redoStack = redoStack
@@ -1302,7 +1306,7 @@ export class PdfDocumentModel {
       candidate.setAnnotationColor(dict, legacy.get(id)!.color)
     }
     const next = Uint8Array.from(await candidate.document.save({ useObjectStreams: false, addDefaultPage: false }))
-    this.undoStack.push(this.bytes); this.trimHistory(this.undoStack); this.redoStack = []
+    this.recordHistory(true)
     this.document = candidate.document; this.currentBytes = next
     this.dirty = this.externallyDirty || !sameBytes(next, this.savedBytes)
     return true
@@ -1318,7 +1322,7 @@ export class PdfDocumentModel {
     writeAnnotationText(dict, content)
     dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true'))
     touchAnnotation(dict)
-    await this.commit()
+    await this.commit(true)
   }
 
   private setAnnotationColor(dict: PDFDict, color: string): void {
@@ -1366,7 +1370,7 @@ export class PdfDocumentModel {
   async updateAnnotationColor(id: string, color: string): Promise<void> {
     const dict = this.findAnnotation(id).dict
     this.setAnnotationColor(dict, color); dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true')); touchAnnotation(dict)
-    await this.commit()
+    await this.commit(true)
   }
 
   async updateAnnotationReply(id: string, reply?: AnnotationReply): Promise<void> {
@@ -1380,7 +1384,7 @@ export class PdfDocumentModel {
       this.setAnnotationReply(candidate.dict, reply)
       touchAnnotation(candidate.dict, modifiedAt)
     }
-    await this.commit()
+    await this.commit(true)
   }
 
   async updateAnnotationProperties(id: string, content: string, color: string, reply?: AnnotationReply, marks?: TextMark[]): Promise<void> {
@@ -1393,7 +1397,7 @@ export class PdfDocumentModel {
       this.setAnnotationColor(dict, color); this.setAnnotationReply(dict, reply)
       touchAnnotation(dict)
     }
-    await this.commit()
+    await this.commit(true)
   }
 
   async moveAnnotation(id: string, deltaX: number, deltaY: number): Promise<void> {
@@ -1413,7 +1417,7 @@ export class PdfDocumentModel {
     }
     dict.set(PDFName.of('PDFuckAIUserEdited'), PDFName.of('true'))
     touchAnnotation(dict)
-    await this.commit()
+    await this.commit(true)
   }
 
   async deleteAnnotation(id: string): Promise<boolean> {
@@ -1441,7 +1445,7 @@ export class PdfDocumentModel {
     const entries = [...groups].filter(([entry, group]) => selectedEntries.has(entry) || selectedGroups.has(group)).reverse()
     for (const [entry] of entries) entry.page.node.Annots()?.remove(entry.index)
     try {
-      await this.commit()
+      await this.commit(true)
     } catch (error) {
       for (const [entry] of entries.reverse()) entry.page.node.Annots()?.insert(entry.index, entry.ref ?? entry.dict)
       throw error

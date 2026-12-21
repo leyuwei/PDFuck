@@ -149,6 +149,15 @@ function explicitRule(text: string, rules: Set<BookmarkRuleId>): RuleMatch | und
   return undefined
 }
 
+const sectionRules = new Set(DEFAULT_BOOKMARK_RULES)
+export function isSectionHeading(line: string): boolean {
+  const text = normalizeAcademicHeading(line).replace(/^([IVXLCDM]+\.)(?=\p{Lu})/u, '$1 ')
+  const match = explicitRule(text, sectionRules)
+  if (text.length > 160 || /[.!?。！？]$/u.test(text)) return false
+  if (match) return !match.title || match.title === text
+  return /^\p{Lu}[\p{Lu}\p{M} -]{5,}$/u.test(text) && text.includes(' ') && text.length <= 80
+}
+
 function customRule(text: string, customKeywords: string): boolean {
   const normalized = text.trim().toLocaleLowerCase()
   return customKeywords.split(/\r?\n|[,，;]/u).map((value) => value.trim().toLocaleLowerCase()).filter(Boolean)

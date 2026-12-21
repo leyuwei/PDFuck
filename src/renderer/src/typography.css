@@ -74,8 +74,6 @@ h1, h2, h3, h4, h5, h6 { font-size: var(--ui-font-title); }
 .window-tab-icon { width: auto; min-width: 2.5em; height: auto; line-height: 1.4; padding: 1px 4px; }
 .app-shell { grid-template-rows: 58px auto minmax(0, 1fr) 27px; }
 .window-manager-bar { height: auto; min-height: 46px; padding-block: 6px; }
-.window-manager-heading { height: auto; align-self: stretch; gap: 8px; padding-inline-end: 12px; }
-.window-manager-heading em { display: flex; align-items: center; justify-content: center; flex: none; min-width: 1.75em; height: 1.75em; padding-inline: .35em; border-radius: 999px; line-height: 1; font-variant-numeric: tabular-nums; }
 .window-tabs { align-items: center; padding-block: 1px; }
 .window-tab { height: auto; padding: 6px 8px; gap: 8px; }
 .window-tab-name { line-height: 1.4; }

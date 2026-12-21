@@ -1,6 +1,7 @@
 import type { AddAnnotationRequest, AnnotationKind, PdfPoint, PdfRect } from '../types'
 import type { PageTextSelection } from './page-text-selection'
-import { insertionPointAt, textSelectionForQuery, type WordBox } from './text-layout'
+import { isSectionHeading } from './bookmark-recognition'
+import { insertionPointAt, textSelectionBetween, type WordBox } from './text-layout'
 import { sourceQuoteMatch } from './text-document'
 
 export const AUTOMATIC_ANNOTATION_SCHEMA_VERSION = 1
@@ -63,7 +64,7 @@ export interface AutomaticAnnotationDraft extends AddAnnotationRequest {
   occurrence: number
 }
 
-export type AutomaticAnnotationDraftIssue = 'unknown-block' | 'quote-not-found' | 'outside-selection'
+export type AutomaticAnnotationDraftIssue = 'unknown-block' | 'quote-not-found' | 'outside-selection' | 'layout-only'
 
 export interface RejectedAutomaticAnnotationFinding {
   finding: AutomaticAnnotationFinding
@@ -100,14 +101,14 @@ function validWord(word: WordBox): boolean {
 function wordBoundaries(word: WordBox): number[] {
   const count = Math.max(1, codePointLength(word.text))
   if (word.boundaries?.length === count + 1 && word.boundaries.every(Number.isFinite)) return word.boundaries
-  return Array.from({ length: count + 1 }, (_, index) => word.rect.width * index / count)
+  return Array.from({ length: count + 1 }, (_, index) => word.rect.width * (word.rtl ? 1 - index / count : index / count))
 }
 
 function sliceWord(word: WordBox, start: number, end: number, lineBreakAfter: boolean): WordBox {
   const characters = Array.from(word.text)
   const boundaries = wordBoundaries(word)
-  const left = boundaries[start]
-  const right = boundaries[end]
+  const left = Math.min(boundaries[start], boundaries[end])
+  const right = Math.max(boundaries[start], boundaries[end])
   return {
     ...word,
     spaceAfter: undefined,
@@ -151,86 +152,137 @@ function noInsertedSpace(left: string, right: string): boolean {
     || OPENING_PUNCTUATION.test(left) || CLOSING_PUNCTUATION.test(right) || TRAILING_HYPHEN.test(left)
 }
 
-/** Preserve every non-whitespace source character so model quotes remain resolvable. */
-export function blockText(words: WordBox[]): string {
-  let value = ''
-  for (const word of words) {
-    const text = word.text.replace(/[\t\r\n\u00a0 ]+/gu, ' ').trim()
-    if (!text) continue
-    if (value) {
-      const left = Array.from(value).at(-1) || ''
-      const right = Array.from(text)[0] || ''
-      if (!noInsertedSpace(left, right)) value += ' '
+const baseline = (word: WordBox) => word.dropCapLine ? word.dropCapLine.y + word.dropCapLine.height : word.baselineY ?? word.rect.y + word.rect.height
+const sameRow = (a: WordBox, b: WordBox) => Math.abs(baseline(a) - baseline(b)) <= Math.max(a.rect.height, b.rect.height) * .45
+const gap = (a: WordBox, b: WordBox) => Math.max(b.rect.x - a.rect.x - a.rect.width, a.rect.x - b.rect.x - b.rect.width)
+
+// Offsets use UTF-16 like indexOf. Convert to caret code points only at the two ends.
+function blockLayout(words: WordBox[]) {
+  let text = ''
+  const starts: number[] = []
+  const wrapHyphens = new Set<number>()
+  for (const [index, word] of words.entries()) {
+    const previous = words[index - 1]
+    if (previous) {
+      const inline = sameRow(previous, word)
+      const tight = inline && (previous.textRun === undefined || previous.textRun !== word.textRun) &&
+        gap(previous, word) <= .08 * Math.min(previous.rect.height, word.rect.height)
+      // Some PDFs draw the line-end hyphen in its own text run.
+      const next = words[index + 1]
+      const detachedHyphen = inline && /^[-‐‑\u00ad]$/u.test(word.text) && next && !sameRow(word, next) &&
+        /^[\p{L}\p{N}]/u.test(next.text) && gap(previous, word) <= .25 * word.rect.height
+      // A visible hyphen may belong to the compound. Only U+00AD is discretionary.
+      const continuation = !inline && /^[\p{L}\p{N}]/u.test(word.text)
+      if (continuation && text.endsWith('\u00ad')) text = text.slice(0, -1)
+      else if (continuation && /[\p{L}\p{M}\p{N}][-‐‑]$/u.test(text)) wrapHyphens.add(text.length - 1)
+      else if (!tight && !detachedHyphen && !previous.dropCapLine && !noInsertedSpace(previous.text.slice(-1), word.text[0])) text += ' '
     }
-    value += text
+    starts.push(text.length)
+    text += word.text
   }
-  return value
+  const wordAt = (offset: number) => {
+    let index = starts.length - 1
+    while (index > 0 && starts[index] > offset) index--
+    return index
+  }
+  return { text, starts, wordAt, wrapHyphens }
 }
 
-function sameLogicalFlow(left: WordBox, right: WordBox, medianHeight: number): boolean {
-  if (left.column !== right.column) return false
-  const verticalStep = right.rect.y - left.rect.y
-  if (verticalStep > medianHeight * 1.75 || verticalStep < -medianHeight * 0.45) return false
-  if (!left.lineBreakAfter) return true
-  return verticalStep >= -medianHeight * 0.45 && verticalStep <= medianHeight * 1.75
+export function blockText(words: WordBox[]): string { return blockLayout(words).text }
+
+export function automaticQuoteSelection(block: AutomaticAnnotationBlock, quote: string, occurrence: number) {
+  const { text, starts, wordAt, wrapHyphens } = blockLayout(block.words)
+  const needle = quote.trim().replace(/\s+/gu, ' ')
+  if (!needle || text !== block.text || !Number.isInteger(occurrence) || occurrence < 0) return
+  let start = -needle.length
+  for (let i = 0; i <= occurrence; i++) {
+    start = text.indexOf(needle, start + needle.length)
+    if (start < 0) return
+  }
+  const end = start + needle.length
+  const first = wordAt(start)
+  const last = wordAt(end - 1)
+  // Only the contiguous source range that produced the prompt can be painted.
+  const range = block.words.slice(first, last + 1)
+  if (range.some(word => word.column !== range[0].column || word.visualRegion !== range[0].visualRegion ||
+    word.tableCell !== range[0].tableCell || word.bodyBand !== range[0].bodyBand)) return
+  const words = range.map(word => ({
+    ...word, tableCell: undefined, spaceAfter: undefined
+  }))
+  const target = textSelectionBetween(words, { wordIndex: 0, offset: codePointLength(text.slice(starts[first], start)) },
+    { wordIndex: words.length - 1, offset: codePointLength(text.slice(starts[last], end)) }, 'reading')
+  if (!target) return
+  const joined = needle.replace(/[-‐‑]/gu, (char, offset) => wrapHyphens.has(start + offset) ? '' : char)
+  return { rects: target.rects, text: needle, joined }
 }
 
-function logicalWordGroups(words: WordBox[]): WordBox[][] {
-  const medianHeight = Math.max(1, median(words.map((word) => word.rect.height)))
-  const visualBlocks = new Map<number, WordBox[]>()
-  for (const word of words) {
-    if (word.visualBlock === undefined) continue
-    const block = visualBlocks.get(word.visualBlock) || []
-    block.push(word)
-    visualBlocks.set(word.visualBlock, block)
-  }
-  const emittedVisualBlocks = new Set<number>()
+const label = /^(?:abstract|index\s*terms?|key\s*words?|摘要|内容摘要|关键词|关键字|關鍵詞|要旨|概要|キーワード|초록|주제어|аннотация|ключевые слова|resumen|palabras clave|resumo|palavras-chave|résumé|mots[- ]clés|zusammenfassung|schlüsselwörter|ملخص|الكلمات المفتاحية)\s*(?:[—–:：-]\s*|$)/iu
+
+function bodyLine(line: WordBox[]): WordBox[] {
+  const { text, starts, wordAt } = blockLayout(line)
+  const prefix = text.match(label)?.[0]
+  if (!prefix) return isSectionHeading(text) ? [] : line
+  if (prefix === text) return []
+  const first = wordAt(prefix.length)
+  const offset = codePointLength(text.slice(starts[first], prefix.length))
+  if (!offset) return line.slice(first)
+  const word = line[first]
+  return [sliceWord(word, offset, codePointLength(word.text), Boolean(word.lineBreakAfter)), ...line.slice(first + 1)]
+}
+
+function logicalWordGroups(words: WordBox[], bodyOnly: boolean): WordBox[][] {
+  const em = Math.max(1, median(words.map(word => word.rect.height)))
   const groups: WordBox[][] = []
-  let ordinary: WordBox[] = []
-  const flushOrdinary = () => { if (ordinary.length) groups.push(ordinary); ordinary = [] }
-  for (const word of words) {
-    if (word.visualBlock !== undefined) {
-      flushOrdinary()
-      if (emittedVisualBlocks.has(word.visualBlock)) continue
-      emittedVisualBlocks.add(word.visualBlock)
-      groups.push([...(visualBlocks.get(word.visualBlock) || [])].sort((left, right) => left.rect.y - right.rect.y || left.rect.x - right.rect.x))
-      continue
-    }
-    const previous = ordinary.at(-1)
-    if (previous && !sameLogicalFlow(previous, word, medianHeight)) flushOrdinary()
-    ordinary.push(word)
+  let line: WordBox[] = [], group: WordBox[] = []
+  const flush = () => { if (group.length) groups.push(group); group = [] }
+  const finishLine = () => {
+    if (!line.length) return
+    const direction = line.filter(word => word.rtl).length > line.length / 2 ? -1 : 1
+    line.sort((a, b) => direction * (a.rect.x - b.rect.x))
+    const content = bodyOnly ? bodyLine(line) : line
+    if (!content.length || content[0] !== line[0]) flush()
+    group.push(...content)
+    line = []
   }
-  flushOrdinary()
+  // Page layout already orders columns. A shared visual block alone does not
+  // establish continuity across an equation, column or table cell.
+  for (const word of words) {
+    const prev = line.at(-1)
+    if (prev) {
+      const step = baseline(word) - baseline(prev)
+      const split = word.column !== prev.column || word.bodyBand !== prev.bodyBand ||
+        word.tableCell !== prev.tableCell || word.visualRegion !== prev.visualRegion ||
+        step > em * 1.75 || step < -em * .5 || sameRow(prev, word) && gap(prev, word) > em * 1.6
+      if (split || !sameRow(prev, word)) finishLine()
+      if (split) flush()
+    }
+    line.push(word)
+  }
+  finishLine()
+  flush()
   return groups
 }
 
 function chunkGroup(words: WordBox[]): WordBox[][] {
   const chunks: WordBox[][] = []
-  let current: WordBox[] = []
-  let currentCharacters = 0
-  let lastCharacter = ''
+  let current: WordBox[] = [], length = 0
   for (const word of words) {
-    const text = blockText([word])
-    const firstCharacter = Array.from(text)[0] || ''
-    const separatorCharacters = current.length && !noInsertedSpace(lastCharacter, firstCharacter) ? 1 : 0
-    const addedCharacters = separatorCharacters + codePointLength(text)
-    if (current.length && currentCharacters + addedCharacters > MAX_AUTOMATIC_ANNOTATION_BLOCK_CHARS) {
+    const size = codePointLength(word.text)
+    if (current.length && length + 1 + size > MAX_AUTOMATIC_ANNOTATION_BLOCK_CHARS) {
       chunks.push(current)
       current = []
-      currentCharacters = 0
-      lastCharacter = ''
+      length = 0
     }
-    // A pathological single PDF token is omitted rather than partially sent:
-    // any partial token could no longer be resolved safely to the source.
-    if (codePointLength(word.text) > MAX_AUTOMATIC_ANNOTATION_BLOCK_CHARS) continue
-    if (!text) continue
-    const separator = current.length && !noInsertedSpace(lastCharacter, firstCharacter) ? 1 : 0
+    if (size > MAX_AUTOMATIC_ANNOTATION_BLOCK_CHARS) continue
+    length += (current.length ? 1 : 0) + size
     current.push(word)
-    currentCharacters += separator + codePointLength(text)
-    lastCharacter = Array.from(text).at(-1) || ''
   }
   if (current.length) chunks.push(current)
   return chunks
+}
+
+export function reviewPageText(words: WordBox[]) {
+  return logicalWordGroups(words.filter(validWord), false).map(blockText).join('\n')
 }
 
 export function buildAutomaticAnnotationPage(pageIndex: number, sourceWords: WordBox[], selection?: PageTextSelection): AutomaticAnnotationPage {
@@ -239,8 +291,10 @@ export function buildAutomaticAnnotationPage(pageIndex: number, sourceWords: Wor
     ? segment ? { pageIndex, text: segment.text, rects: segment.rects } : undefined
     : selection?.pageIndex === pageIndex ? selection : undefined
   if (selection && !localSelection) return { pageIndex, blocks: [], truncated: false }
-  const words = (localSelection ? clipWordsToPageSelection(sourceWords, localSelection) : sourceWords.filter(validWord))
-  const groups = logicalWordGroups(words).flatMap(chunkGroup)
+  const words = localSelection ? clipWordsToPageSelection(sourceWords, localSelection)
+    : sourceWords.filter(word => validWord(word) && word.visualRegion === undefined && word.tableCell === undefined)
+  if (words.some(word => word.bodyBand !== undefined)) words.sort((a,b) => (a.bodyBand ?? 0) - (b.bodyBand ?? 0))
+  const groups = logicalWordGroups(words, !localSelection).flatMap(chunkGroup)
   const blocks: AutomaticAnnotationBlock[] = []
   let pageCharacters = 0
   let truncated = groups.length > MAX_AUTOMATIC_ANNOTATION_BLOCKS_PER_PAGE
@@ -310,7 +364,7 @@ export function parseAutomaticAnnotationResponse(raw: string, blocks: AutomaticA
   if (!Array.isArray(payload.findings)) invalidResponse('findings 必须是数组。')
   if (payload.findings.length > MAX_AUTOMATIC_ANNOTATION_FINDINGS) invalidResponse('findings 数量超过限制。')
   const blockMap = new Map(blocks.map((block) => [block.id, block]))
-  const findings = payload.findings.map((candidate, index): AutomaticAnnotationFinding => {
+  const findings = payload.findings.flatMap((candidate, index): AutomaticAnnotationFinding[] => {
     const label = `findings[${index}]`
     if (!plainObject(candidate) || !exactKeys(candidate, FINDING_KEYS)) invalidResponse(`${label} 字段不符合 schema。`)
     if (typeof candidate.action !== 'string' || !ACTIONS.has(candidate.action as AutomaticAnnotationAction)) invalidResponse(`${label}.action 不受支持。`)
@@ -322,9 +376,9 @@ export function parseAutomaticAnnotationResponse(raw: string, blocks: AutomaticA
     const quote = limitedString(candidate.quote, `${label}.quote`, MAX_AUTOMATIC_ANNOTATION_QUOTE_CHARS)
     if (!Number.isInteger(candidate.occurrence) || (candidate.occurrence as number) < 0 || (candidate.occurrence as number) > 99) invalidResponse(`${label}.occurrence 必须是 0 到 99 的整数。`)
     const occurrence = candidate.occurrence as number
-    const exactQuote = /^source:\d+:\d+$/.test(block.id) && !block.words.length ? sourceQuoteMatch(block.text, quote, occurrence)
-      : textSelectionForQuery(block.words, quote, { occurrence, caseSensitive: true, ignoreWhitespace: true, includeAllMatchedWords: true })
-    if (!exactQuote) invalidResponse(`${label}.quote 不是指定块中的精确原文。`)
+    const source = /^source:\d+:\d+$/.test(block.id) && !block.words.length
+    const target = source ? undefined : automaticQuoteSelection(block, quote, occurrence)
+    if (!(source ? sourceQuoteMatch(block.text, quote, occurrence) : target)) invalidResponse(`${label}.quote 不是指定块中的精确原文。`)
     const insertSide = candidate.insertSide
     if (action === 'insert') {
       if (insertSide !== 'before' && insertSide !== 'after') invalidResponse(`${label}.insertSide 必须指定 before 或 after。`)
@@ -336,7 +390,7 @@ export function parseAutomaticAnnotationResponse(raw: string, blocks: AutomaticA
     const reasonLimit = detail === 'brief' ? 240 : detail === 'detailed' ? 1_200 : 0
     const reason = limitedString(candidate.reason, `${label}.reason`, reasonLimit, detail === 'revision')
     if (detail === 'revision' && reason) invalidResponse(`${label}.reason 在仅修订模式中必须为空。`)
-    return {
+    const finding: AutomaticAnnotationFinding = {
       action,
       blockId,
       quote,
@@ -345,6 +399,7 @@ export function parseAutomaticAnnotationResponse(raw: string, blocks: AutomaticA
       replacementText: replacementText === null ? null : (replacementText as string).trim(),
       reason
     }
+    return target && layoutOnly(finding, target) ? [] : [finding]
   })
   const identities = new Set<string>()
   for (const finding of findings) {
@@ -353,6 +408,13 @@ export function parseAutomaticAnnotationResponse(raw: string, blocks: AutomaticA
     identities.add(identity)
   }
   return { version: AUTOMATIC_ANNOTATION_SCHEMA_VERSION, contextSummary, findings }
+}
+
+function layoutOnly(finding: AutomaticAnnotationFinding, target: { text: string; joined: string }) {
+  if (finding.action === 'delete') return !target.joined.trim()
+  if (finding.action !== 'replace') return false
+  const revision = finding.replacementText?.replace(/\s/gu, '')
+  return target.text.replace(/\s/gu, '') === revision || target.joined.replace(/\s/gu, '') === revision
 }
 
 function containsRect(container: PdfRect, value: PdfRect, tolerance = 0.75): boolean {
@@ -392,8 +454,9 @@ export function draftAutomaticAnnotations(response: AutomaticAnnotationModelResp
   for (const finding of response.findings) {
     const block = blockMap.get(finding.blockId)
     if (!block) { rejected.push({ finding, issue: 'unknown-block' }); continue }
-    const target = textSelectionForQuery(block.words, finding.quote, { occurrence: finding.occurrence, caseSensitive: true, ignoreWhitespace: true, includeAllMatchedWords: true })
+    const target = automaticQuoteSelection(block, finding.quote, finding.occurrence)
     if (!target) { rejected.push({ finding, issue: 'quote-not-found' }); continue }
+    if (layoutOnly(finding, target)) { rejected.push({ finding, issue: 'layout-only' }); continue }
     const scope = selectionRects(selection, block.pageIndex) ?? block.selectionRects
     if (scope && (!scope.length || target.rects.some((rect) => !scope.some((candidate) => containsRect(candidate, rect))))) {
       rejected.push({ finding, issue: 'outside-selection' })

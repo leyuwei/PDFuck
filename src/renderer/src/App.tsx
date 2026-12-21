@@ -50,7 +50,7 @@ import type { DetachedPdfDocument, DocumentTabsSnapshot, ImageImportFile, Manage
 import type { BlankPages, ExportFormat, LargePdfBookmark, LargePdfEdit } from '../../shared/contracts'
 import { cleanDocumentName } from '../../shared/window-session'
 import { isInterfaceLanguage, translateMessage, type InterfaceLanguage } from '../../shared/i18n-catalogue'
-import { normalizeCopiedText } from './lib/clipboard-text'
+import { normalizeCopiedText, normalizeLabSelection } from './lib/clipboard-text'
 import type { UpdateCheckResult } from '../../shared/contracts'
 import { createImposedPrintSides, imposePrintChunks, type PrintSide } from './lib/print-layout'
 import { submitPreparedPrint } from './lib/print-job'
@@ -734,8 +734,8 @@ export default function App() {
         model.markSaved(result.path, prepared)
         const latest = session.id === activeDocumentIdRef.current && modelRef.current === model ? liveSessionRef.current : sessionsRef.current.get(session.id)
         if (!latest || latest.model !== model) return false
-        const nextSession = { ...latest, filePath: latest.markdown?.path || model.filePath, documentName: latest.markdown ? latest.documentName : model.fileName, data: model.bytes, dirty: Boolean(latest.markdown && sourceDirty(latest.markdown)), status: `已保存 · ${result.path}` }
-        if (prepared.repairedDocument && session.id === activeDocumentIdRef.current) setData(nextSession.data)
+        const nextSession = { ...latest, filePath: latest.markdown?.path || model.filePath, documentName: latest.markdown ? latest.documentName : model.fileName, dirty: Boolean(latest.markdown && sourceDirty(latest.markdown)), status: `已保存 · ${result.path}` }
+        // Save bookkeeping and rich text repair leave the painted page unchanged.
         publishSession(nextSession)
         return true
       } catch (error) { showError(error); return false }
@@ -1634,7 +1634,7 @@ export default function App() {
   }, [currentPage, mutate, preferences.annotationAuthor])
 
   const requestTranslation = useCallback(async (value: TextSelection, target = translationTarget, context?: string, sourceTarget?: SourceTarget) => {
-    const source = sourceTarget ? value.text : normalizeCopiedText(value.text || '')
+    const source = sourceTarget ? value.text : normalizeLabSelection(value.text || '')
     if (!source) return
     const token = ++translationToken.current
     const documentId = activeDocumentIdRef.current
@@ -1879,9 +1879,7 @@ export default function App() {
     setFocusedAnnotation(current => current && removed.has(current) ? undefined : current)
     void runDocumentOperation(documentId, async () => {
       const deleted = await model.deleteAnnotations(trackedIds)
-      // Refresh the source as well as the overlay, including after undo has
-      // reopened a snapshot that contains the native appearance stream.
-      if (deleted) syncModel(deleted === 1 ? 'ui.annotationDeletedPressCtrlZToUndo' : `已删除 ${deleted} 条批注，可按 Ctrl/⌘Z 撤销`, true, model, documentId)
+      if (deleted) syncModel(deleted === 1 ? 'ui.annotationDeletedPressCtrlZToUndo' : `已删除 ${deleted} 条批注，可按 Ctrl/⌘Z 撤销`, false, model, documentId)
     }).catch(showError).finally(() => {
       trackedIds.forEach(id => pending.delete(id))
       if (!pending.size) requests.delete(documentId)
@@ -1961,18 +1959,21 @@ export default function App() {
     return saveSession(session, saveAs, false)
   }, [saveSession])
 
-  const undoDocument = useCallback(async () => {
-    if (liveSessionRef.current.markdown && markdownHistoryTarget === 'source') { sourceHistory('undo'); return }
+  const stepDocumentHistory = useCallback(async (action: 'undo' | 'redo') => {
+    if (liveSessionRef.current.markdown && markdownHistoryTarget === 'source') { sourceHistory(action); return }
     const model = modelRef.current, documentId = activeDocumentIdRef.current
     if (!model) return
-    try { await runDocumentOperation(documentId, async () => { if (!model.canUndo) return; await model.undo(); if (modelRef.current === model && activeDocumentIdRef.current === documentId) setSelection(undefined); syncModel('已撤销上一步操作', true, model, documentId) }) } catch (error) { showError(error) }
+    try {
+      await runDocumentOperation(documentId, async () => {
+        const step = await model[action]()
+        if (!step) return
+        if (modelRef.current === model && activeDocumentIdRef.current === documentId) viewerRef.current?.clearSelection()
+        syncModel(action === 'undo' ? '已撤销上一步操作' : '已重做上一步操作', !step.annotationsOnly, model, documentId)
+      })
+    } catch (error) { showError(error) }
   }, [markdownHistoryTarget, sourceHistory, runDocumentOperation, showError, syncModel])
-  const redoDocument = useCallback(async () => {
-    if (liveSessionRef.current.markdown && markdownHistoryTarget === 'source') { sourceHistory('redo'); return }
-    const model = modelRef.current, documentId = activeDocumentIdRef.current
-    if (!model) return
-    try { await runDocumentOperation(documentId, async () => { if (!model.canRedo) return; await model.redo(); if (modelRef.current === model && activeDocumentIdRef.current === documentId) setSelection(undefined); syncModel('已重做上一步操作', true, model, documentId) }) } catch (error) { showError(error) }
-  }, [markdownHistoryTarget, sourceHistory, runDocumentOperation, showError, syncModel])
+  const undoDocument = useCallback(() => stepDocumentHistory('undo'), [stepDocumentHistory])
+  const redoDocument = useCallback(() => stepDocumentHistory('redo'), [stepDocumentHistory])
 
   const copyText = useCallback(async (value: string, preserveEdgeWhitespace = false) => {
     const normalized = normalizeCopiedText(value, preserveEdgeWhitespace)
@@ -2304,7 +2305,7 @@ export default function App() {
       if (!model || figure.documentId !== id) throw new Error('ui.translationDocumentChanged')
       await runDocumentOperation(id, async () => {
         await model.addAnnotation(figure.pageIndex, 'note', [figure.rect], content, { x: figure.rect.x + figure.rect.width, y: figure.rect.y }, undefined, undefined, preferences.annotationAuthor, undefined, undefined, true)
-        syncModel(t('status.annotationAdded', { annotation: ui('ui.explainImage') }), true, model, id)
+        syncModel(t('status.annotationAdded', { annotation: ui('ui.explainImage') }), false, model, id)
       })
     }} onAddDrawing={(png) => addGeneratedImage(id, png, `${ui("ui.freeDrawingBoard")}.png`, 'ui.drawingReadyToPlace', true)} onExportDrawing={exportDrawing} onCopy={(content) => void copyAiResponse(content)} />
   })
@@ -2426,7 +2427,7 @@ export default function App() {
           })
           return
         }
-        if (!await mutate(model => model.updateDocumentInfo(changes,fonts), ui('info.title'), false)) return
+        if (!await mutate(model => model.updateDocumentInfo(changes,fonts), ui('info.title'), Boolean(fonts))) return
         if (await saveSession(session, false, true, false, 'pdf')) setDialog(current => current?.type === 'document_info' ? null : current)
       }} />}
     {dialog?.type === 'cache_settings' && <CacheSettings onClose={() => setDialog(null)} onResetDocumentPreferences={resetDocumentPreferences} />}

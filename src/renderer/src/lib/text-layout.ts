@@ -24,7 +24,8 @@ function boundaryAt(word: WordBox, offset: number): number {
   const textCount = Array.from(word.text).length
   if (normalized > textCount && word.spaceAfter) return (word.rtl ? 0 : word.rect.width) + (word.rtl ? -1 : 1) * word.spaceAfter.width * (normalized - textCount) / Array.from(word.spaceAfter.text).length
   const measured = word.boundaries?.[normalized]
-  return Number.isFinite(measured) ? measured! : word.rect.width * (word.rtl ? 1 - normalized / count : normalized / count)
+  const fraction = normalized / Math.max(1, textCount)
+  return Number.isFinite(measured) ? measured! : word.rect.width * (word.rtl ? 1 - fraction : fraction)
 }
 
 export function caretForTextPosition(words: WordBox[], position: TextPosition): TextCaret | undefined {
@@ -433,7 +434,10 @@ export function textSelectionBetween(words: WordBox[], anchor: TextPosition, foc
     if (pieces.length && !previousWord?.dropCapLine && !/\s$/u.test(pieces.at(-1)!) && !/^\s/u.test(piece)) pieces.push(' ')
     pieces.push(piece)
     previousWord = word
-    const left = boundaryAt(word, from), right = boundaryAt(word, to)
+    // A synthetic gap is a caret stop, not another glyph in a PDF markup quad.
+    // Adjacent selected words already cover their intervening space on union.
+    const glyphs = Array.from(word.text).length
+    const left = boundaryAt(word, from), right = boundaryAt(word, from < glyphs ? Math.min(to, glyphs) : to)
     const display = word.selectionRect || word.rect
     rects.push({ x: word.rect.x + Math.min(left, right), y: display.y, width: Math.abs(right - left), height: display.height })
     rectColumns.push(word.columnAmbiguous && word.visualBlock !== undefined ? `block:${word.visualBlock}` : word.column)
@@ -803,7 +807,11 @@ export function positionedTextWords(items: TextItem[], styles: Record<string, Pd
       for (let offset = 0; offset < length; offset++) naturalAdvances[index + offset] = (total ? naturalAdvances[index + offset] / total : 1 / length) * widths.get(ligature)! * fontHeight
       index += length - 1
     }
-    const advances = naturalAdvances.length === characters.length ? fitTextAdvances(naturalAdvances, fullWidth, item.str) : characters.map(() => fullWidth / Math.max(1, characters.length))
+    // PDF horizontal scaling applies to the glyphs as well as the blanks.
+    // Otherwise fitTextAdvances assigns all extra width to inter-word gaps.
+    const stretch = Math.hypot(transform[0], transform[1]) / fontHeight
+    const scaled = stretch > 0 && Math.abs(stretch - 1) > .001 ? naturalAdvances.map(width => width * stretch) : naturalAdvances
+    const advances = scaled.length === characters.length ? fitTextAdvances(scaled, fullWidth, item.str) : characters.map(() => fullWidth / Math.max(1, characters.length))
     const prefixAdvances = [0]
     for (const advance of advances) prefixAdvances.push(prefixAdvances[prefixAdvances.length - 1] + advance)
     const matches = [...item.str.matchAll(/\S+/g)]

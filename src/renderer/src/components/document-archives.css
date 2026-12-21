@@ -1,6 +1,13 @@
 .document-archives { position: relative; flex: none; align-self: stretch; display: flex; align-items: center; -webkit-app-region: no-drag; }
-.document-archives .window-manager-heading { height: auto; min-height: 28px; padding: 4px 8px; border: 0; background: transparent; border-radius: 6px; cursor: pointer; }
-.document-archives .window-manager-heading[aria-expanded="true"] { background: #e8edfa; color: var(--theme-accent-soft-ink); }
+.document-archives .window-manager-heading {
+  --archive-paper: #fff;
+  display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 7px;
+  color: var(--titlebar-brand-accent); background: transparent; cursor: pointer;
+}
+.theme-dark .document-archives .window-manager-heading { --archive-paper: #192231; }
+.window-manager-heading svg { width: clamp(21px, 1.65 * var(--ui-font-body), 25px); aspect-ratio: 1; }
+.document-archives .window-manager-heading:is(:hover, [aria-expanded="true"]) { background: color-mix(in srgb, currentColor 12%, transparent); }
+.document-archives .window-manager-heading:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 .document-archives-popover { position: absolute; z-index: 180; inset-inline-start: 0; top: calc(100% + 6px); width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 130px); display: flex; flex-direction: column; overflow: hidden; border: 1px solid #dbe2ee; border-radius: 14px; background: #fff; color: #20283a; box-shadow: 0 16px 44px #18243d30; font-size: var(--ui-font-body); line-height: 1.5; -webkit-app-region: no-drag; }
 .document-archives-popover * { -webkit-app-region: no-drag; }
 .document-archives-popover > header { display: flex; align-items: center; gap: 12px; padding: 16px 18px 12px; }
@@ -29,7 +36,7 @@
 .archive-notice p { margin: 6px 0; }
 .archive-notice ul { margin: 8px 0 0; padding-inline-start: 20px; }
 .theme-dark .document-archives-popover { background: #1c2738; color: #e7eef9; border-color: #40516a; }
-.theme-dark .document-archives .window-manager-heading[aria-expanded="true"], .theme-dark .archive-list article, .theme-dark .archive-name-row input { background: #263448; border-color: #40516a; }
+.theme-dark .archive-list article, .theme-dark .archive-name-row input { background: #263448; border-color: #40516a; }
 .theme-dark .archive-hint, .theme-dark .archive-empty, .theme-dark .document-archives-body small { color: #bdc8d8; }
 .theme-dark .archive-notice { background: #3c321f; color: #e2c387; }
 .theme-dark .archive-delete-confirm { border-color: #40516a; }
