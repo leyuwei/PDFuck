@@ -37,8 +37,8 @@ export function nativeTextFont(font: FontData, normalizeText: (text: string) => 
   const unicode: Record<number, string> = {}, widths: Record<number, number> = {}
   for (const [key, value] of Object.entries(map)) {
     const code = Number(key)
-    if (!value || font.toFontChar && font.toFontChar[code] === undefined) continue
-    unicode[code] = normalizeText(value)
+    // A subset can omit the painted space while its PDF advance still moves every following glyph.
+    if (value && (!font.toFontChar || font.toFontChar[code] !== undefined || /^\s+$/u.test(value))) unicode[code] = normalizeText(value)
     widths[code] = font.widths?.[font.cMap?._map?.[code] ?? code] ?? font.defaultWidth ?? 0
   }
   return { name: font.name, unicode, widths, codeLengths: font.cMap?.codespaceRanges || (font.composite ? [[], [0, 65535]] : [[0, 255]]), matrix: font.fontMatrix?.[0] ?? .001, vertical: Boolean(font.vertical), program: font.data, fontChars: font.toFontChar, loadedName: font.loadedName, postscriptName: programName(font.data), type3: Boolean(font.isType3Font) }
@@ -81,12 +81,12 @@ const identity = (): Matrix => [1, 0, 0, 1, 0, 0]
 const numeric = (object?: PDFObject): number => object instanceof PDFNumber ? object.asNumber() : 0
 const fontName = (object?: PDFObject): string => object instanceof PDFName ? object.decodeText() : ''
 const clean = (text: string): string => text.replace(/\s/gu, '')
-const number = (value: number): string => Number(value.toFixed(10)).toString()
+const number = (value: number): string => PDFNumber.of(Number(value.toFixed(10))).toString()
 const hex = (code: number, length: number): string => code.toString(16).padStart(length * 2, '0')
 
 interface State {
   ctm: Matrix; tm: Matrix; x: number; y: number; lineX: number; lineY: number
-  font?: NativeTextFont; size: number; spacing: number; wordSpacing: number; scale: number; leading: number; rise: number; mode: number; color: string
+  font?: NativeTextFont; fontDict?: PDFDict; fill?: string; size: number; spacing: number; wordSpacing: number; scale: number; leading: number; rise: number; mode: number; color: string
 }
 interface Glyph {
   font: NativeTextFont; code: number; length: number; text: string; x: number; y: number; advance: number
@@ -98,7 +98,7 @@ interface Invocation {
 }
 
 /** Edit native text bytes without changing fonts, layout, or unrelated content. */
-export function editNativePageText(document: PDFDocument, page: PDFPage, viewport: Matrix, region: EditableTextRegion, text: string, removal?: { style?: { size: number; spacing: number; wordSpacing: number; scale: number; color: string }; kerning?: Record<string, number> }): boolean {
+export function editNativePageText(document: PDFDocument, page: PDFPage, viewport: Matrix, region: EditableTextRegion, text: string, removal?: { capture?: (form: PDFRef) => void; style?: { size: number; spacing: number; wordSpacing: number; scale: number; color: string }; kerning?: Record<string, number> }): boolean {
   if (!removal && text === region.text) return false
   if (!region.nativeFonts || region.lines.some((line) => !line.sources?.length)) throw new Error('ui.nativeTextUnsupported')
   const newLines = removal ? region.lines.map(() => '') : text.replace(/\r/g, '').split('\n')
@@ -160,6 +160,7 @@ export function editNativePageText(document: PDFDocument, page: PDFPage, viewpor
     const invocation: Invocation = { stream, data, resources, commands: new ContentParser(ByteStream.of(data), context).commands(), glyphs: new Map(), children: [] }
     for (const command of invocation.commands) {
       const args = command.args.map(numeric)
+      if (['g', 'rg', 'k'].includes(command.name)) state.fill = command.args.join(' ') + ' ' + command.name
       switch (command.name) {
         case 'q': stack.push({ ...state }); break
         case 'Q': { const previous = stack.pop(); if (previous) Object.assign(state, previous); break }
@@ -167,7 +168,7 @@ export function editNativePageText(document: PDFDocument, page: PDFPage, viewpor
         case 'BT': state.tm = identity(); state.x = state.y = state.lineX = state.lineY = 0; break
         case 'Tf': {
           const dictionary = resolveDict(resolveDict(resources.get(PDFName.of('Font')))?.get(command.args[0] as PDFName))
-          state.font = resolveFont(dictionary); state.size = args[1]; break
+          state.fontDict = dictionary; state.font = resolveFont(dictionary); state.size = args[1]; break
         }
         case 'Tc': state.spacing = args[0]; break
         case 'Tw': state.wordSpacing = args[0]; break
@@ -196,7 +197,7 @@ export function editNativePageText(document: PDFDocument, page: PDFPage, viewpor
         case 'gs': {
           const gs = resolveDict(resolveDict(resources.get(PDFName.of('ExtGState')))?.get(command.args[0] as PDFName))
           const font = resolve(gs?.get(PDFName.of('Font')))
-          if (font instanceof PDFArray) { state.font = resolveFont(resolveDict(font.get(0))); state.size = numeric(font.get(1)) }
+          if (font instanceof PDFArray) { state.fontDict = resolveDict(font.get(0)); state.font = resolveFont(state.fontDict); state.size = numeric(font.get(1)) }
           break
         }
       }
@@ -246,6 +247,8 @@ export function editNativePageText(document: PDFDocument, page: PDFPage, viewpor
       const axis = multiplyMatrix(viewport, multiplyMatrix(unique[0].state.ctm, unique[0].state.tm))
       const horizontal = Math.hypot(axis[0], axis[1])
       removal.style ||= { size: unique[0].state.size, spacing: unique[0].state.spacing, wordSpacing: unique[0].state.wordSpacing, scale: unique[0].state.scale * Math.hypot(axis[0], axis[1]) / Math.max(.000001, Math.hypot(axis[2], axis[3])), color: unique[0].state.color }
+      unique.forEach(glyph => { glyph.replacement = number(-glyph.advance * 1000 / glyph.state.size) })
+      if (removal.capture) continue
       const gaps: number[] = []; let cursor = 0
       if (!line.sources![0].rtl) for (let index = 0; index < unique.length; index++) {
         const glyph = unique[index], start = line.text.indexOf(glyph.text, cursor), previous = unique[index - 1]
@@ -261,7 +264,6 @@ export function editNativePageText(document: PDFDocument, page: PDFPage, viewpor
         cursor = start + glyph.text.length
       }
       if (!removal.style.wordSpacing && gaps.length) removal.style.wordSpacing = gaps.sort((a, b) => a - b)[Math.floor(gaps.length / 2)]
-      unique.forEach(glyph => { glyph.replacement = number(-glyph.advance * 1000 / glyph.state.size) })
       continue
     }
     const original = Array.from(line.text), revised = Array.from(newLines[lineIndex])
@@ -326,6 +328,45 @@ export function editNativePageText(document: PDFDocument, page: PDFPage, viewpor
       if (delta > .2) throw new Error('ui.nativeTextOverflow')
       tail.replacement += ` ${number(delta * 1000 / tail.state.size)}`
     }
+  }
+  // A move replays the selected runs with their original font resources and TJ
+  // offsets. Start a fresh matrix for each run so surrounding text stays put.
+  if (removal?.capture) {
+    const fontResources = context.obj({}), names = new Map<PDFDict, PDFName>()
+    const runs: string[] = []
+    const copied = new Set<Command>()
+    for (const first of glyphs) {
+      if (!used.has(first) || copied.has(first.command)) continue
+      copied.add(first.command)
+      const parts = first.invocation.glyphs.get(first.command)!
+      const state = first.state, font = state.fontDict
+      if (!font || !state.size || state.mode >= 4) throw new Error('ui.nativeTextUnsupported')
+      let name = names.get(font)
+      if (!name) {
+        name = PDFName.of('F' + names.size)
+        names.set(font, name)
+        fontResources.set(name, context.getObjectRef(font) || context.register(font))
+      }
+      const tm = multiplyMatrix(multiplyMatrix(state.ctm, state.tm), [1, 0, 0, 1, state.x, state.y])
+      let end = parts.length - 1
+      while (end > 0) {
+        const last = parts[end]
+        if (typeof last !== 'number' && used.has(last)) break
+        end--
+      }
+      const body = parts.slice(parts.indexOf(first), end + 1).map(part => {
+        if (typeof part === 'number') return number(part)
+        return used.has(part) || /^\s+$/u.test(part.text) ? '<' + hex(part.code, part.length) + '>' : number(-part.advance * 1000 / state.size)
+      })
+      runs.push('BT', state.fill || '0 g', name + ' ' + number(state.size) + ' Tf',
+        number(state.spacing) + ' Tc', number(state.wordSpacing) + ' Tw', number(state.scale * 100) + ' Tz',
+        number(state.rise) + ' Ts', state.mode + ' Tr', tm.map(number).join(' ') + ' Tm', '[' + body.join(' ') + '] TJ', 'ET')
+    }
+    if (!runs.length) throw new Error('ui.nativeTextStale')
+    const { x, y, width, height } = page.getCropBox()
+    removal.capture(context.register(context.flateStream(runs.join('\n'), {
+      Type: 'XObject', Subtype: 'Form', BBox: [x, y, x + width, y + height], Resources: { Font: fontResources }
+    })))
   }
   let resourceIndex = 0
   const materialize = (invocation: Invocation): PDFRef | undefined => {

@@ -38,3 +38,8 @@ export function clampRectDelta(rects: PdfRect[], delta: PdfPoint, width: number,
 export function pointInRect(point: PdfPoint, rect: PdfRect, padding = 0): boolean {
   return point.x >= rect.x - padding && point.x <= rect.x + rect.width + padding && point.y >= rect.y - padding && point.y <= rect.y + rect.height + padding
 }
+
+export function rectsOverlap(a: PdfRect, b: PdfRect, tolerance = 0): boolean {
+  return Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > tolerance &&
+    Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > tolerance
+}

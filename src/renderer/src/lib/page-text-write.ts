@@ -1,4 +1,4 @@
-import { beginMarkedContent, concatTransformationMatrix, drawObject, endMarkedContent, popGraphicsState, pushGraphicsState, type PDFDocument, type PDFPage } from 'pdf-lib'
+import { beginMarkedContent, concatTransformationMatrix, drawObject, endMarkedContent, popGraphicsState, pushGraphicsState, type PDFDocument, type PDFPage, type PDFRef } from 'pdf-lib'
 import type { PageTextRenderRequest, PageTextRenderResult } from '../../../shared/contracts'
 import type { EditableTextRegion, PdfRect, TextStyle } from '../types'
 import { editNativePageText } from './native-page-text'
@@ -8,27 +8,47 @@ import { PAGE_TEXT_BLOCK_PREFIX, movePageTextBlock, pageTextBlockMetadata, pageT
 /** Keep exact small edits; typeset ordinary growth and formatting automatically. */
 export async function writePageText(document: PDFDocument, page: PDFPage, viewport: Matrix, region: EditableTextRegion, text: string, style: TextStyle, preserve: boolean, render?: (request: PageTextRenderRequest) => Promise<PageTextRenderResult>, target?: PdfRect): Promise<{ changed: boolean; rect: PdfRect; fallbackUsed: boolean }> {
   if (target && preserve && text === region.text && (['x', 'y', 'width', 'height'] as const).every(key => Math.abs(target[key] - region.rect[key]) < .01)) return { changed: false, rect: region.rect, fallbackUsed: false }
-  if (!target && preserve) {
+  if (!target && !region.savedBlock && preserve && text.trim()) {
     try { return { changed: editNativePageText(document, page, viewport, region, text), rect: region.rect, fallbackUsed: false } }
     catch (error) { if (!render || !(error instanceof Error) || !['ui.nativeTextUnsupported', 'ui.nativeTextOverflow', 'ui.nativeTextMissingGlyph'].includes(error.message)) throw error }
   }
-  if (!render) throw new Error('ui.nativeTextUnsupported')
   const geometry = { ...page.getCropBox(), rotation: page.getRotation().angle }
   const pageWidth = viewport[0] ? geometry.width : geometry.height
   const pageHeight = viewport[0] ? geometry.height : geometry.width
   const block = region.savedBlock ? pageTextBlocks(page, geometry).find(({ record }) => record.id === region.id) : undefined
   if (region.savedBlock && !block) throw new Error('ui.nativeTextStale')
-  if (target && block && preserve && text === block.record.text && Math.abs(target.width - region.rect.width) < .01 && Math.abs(target.height - region.rect.height) < .01) {
+  const appendBlock = (ref: PDFRef, transform: Matrix, rect: PdfRect, color: string) => {
+    const name = page.node.newXObject('PDFuckEditedText', ref)
+    const operators = [pushGraphicsState(), concatTransformationMatrix(...transform), drawObject(name), popGraphicsState()]
+    if (!target) { page.pushOperators(...operators); return }
+    const id = block?.record.id ?? PAGE_TEXT_BLOCK_PREFIX + crypto.randomUUID().replaceAll('-', '')
+    const data = pageTextBlockMetadata({ id, bounds: displayRectToPdfBounds(rect, geometry), text,
+      style: { ...style, color, sourceFont: undefined } }, name)
+    const content = [beginMarkedContent(id), ...operators, endMarkedContent()].map(operator => operator.toString()).join('\n')
+    page.node.addContentStream(document.context.register(document.context.flateStream(content + '\n', data)))
+  }
+  if (target && preserve && text === region.text && Math.abs(target.width - region.rect.width) < .01 && Math.abs(target.height - region.rect.height) < .01) {
     const rect = { ...region.rect, x: Math.max(0, Math.min(target.x, pageWidth - target.width)), y: Math.max(0, Math.min(target.y, pageHeight - target.height)) }
     const dx = rect.x - region.rect.x, dy = rect.y - region.rect.y
     const [a, b, c, d] = inverseMatrix(viewport)
-    movePageTextBlock(page, block, displayRectToPdfBounds(rect, geometry), { x: a * dx + c * dy, y: b * dx + d * dy })
+    const delta = { x: a * dx + c * dy, y: b * dx + d * dy }
+    if (block) movePageTextBlock(page, block, displayRectToPdfBounds(rect, geometry), delta)
+    else {
+      let form: PDFRef | undefined
+      editNativePageText(document, page, viewport, region, '', { capture: ref => { form = ref } })
+      if (!form) throw new Error('ui.nativeTextStale')
+      appendBlock(form, [1, 0, 0, 1, delta.x, delta.y], rect, style.color)
+    }
     return { changed: true, rect, fallbackUsed: false }
   }
   const removal: NonNullable<Parameters<typeof editNativePageText>[5]> = {}
-  if (block) removePageTextBlock(page, block)
-  else editNativePageText(document, page, viewport, region, '', removal)
-  if (!text.trim()) return { changed: true, rect: region.rect, fallbackUsed: false }
+  const remove = () => block ? removePageTextBlock(page, block) : editNativePageText(document, page, viewport, region, '', removal)
+  if (!text.trim()) {
+    remove()
+    return { changed: true, rect: region.rect, fallbackUsed: false }
+  }
+  if (!render) throw new Error('ui.nativeTextUnsupported')
+  remove()
   const firstLine = region.lines.find(line => line.sources?.length)
   const source = region.nativeFonts?.[firstLine?.sources?.[0]?.font || ''], native = removal.style
   const sameTypeface = style.font === region.style.font && style.sourceFont && style.bold === region.style.bold && style.italic === region.style.italic
@@ -57,14 +77,6 @@ export async function writePageText(document: PDFDocument, page: PDFPage, viewpo
     : { ...region.rect, width, height }
   const [embedded] = await document.embedPdf(result.pdf, [0])
   const transform = multiplyMatrix(inverseMatrix(viewport), [1, 0, 0, -1, rect.x, rect.y + embedded.height])
-  const name = page.node.newXObject('PDFuckEditedText', embedded.ref)
-  const operators = [pushGraphicsState(), concatTransformationMatrix(...transform), drawObject(name), popGraphicsState()]
-  if (target) {
-    const id = block?.record.id ?? PAGE_TEXT_BLOCK_PREFIX + crypto.randomUUID().replaceAll('-', '')
-    const data = pageTextBlockMetadata({ id, bounds: displayRectToPdfBounds(rect, geometry), text,
-      style: { ...style, color: request.color, sourceFont: undefined } }, name)
-    const content = [beginMarkedContent(id), ...operators, endMarkedContent()].map(operator => operator.toString()).join('\n')
-    page.node.addContentStream(document.context.register(document.context.flateStream(content + '\n', data)))
-  } else page.pushOperators(...operators)
+  appendBlock(embedded.ref, transform, rect, request.color)
   return { changed: true, rect, fallbackUsed: result.fallbackUsed }
 }

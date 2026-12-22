@@ -26,7 +26,7 @@ import { nativePagePreferred, paintNativePdfPage } from '../lib/range-page-rende
 import { pdfPasswordFailure, type PdfPasswordFailure } from '../lib/pdf-password'
 import type { TextItem } from 'pdfjs-dist/types/src/display/api'
 import type { AnnotationRecord, AnnotationReply, CanvasAction, EditableTextRegion, ImageDraft, ImageObjectRecord, PdfBookmark, PdfPoint, PdfRect, TextObjectRecord, TextSelection, TextStyle, Tool, ViewMode } from '../types'
-import { normalizeRect, rectUnion } from '../lib/geometry'
+import { normalizeRect, rectsOverlap, rectUnion } from '../lib/geometry'
 import { detectPageVisuals, isolateVisualWords, pageGraphics, type PageVisual } from '../lib/page-visuals'
 import { PdfFormFields } from './PdfFormFields'
 import { figureContentBounds, renderFigureRegion } from '../lib/figure-region'
@@ -379,7 +379,7 @@ function automaticBoundaryFractions(words: WordBox[], pageWidth: number): number
   return (words[0]?.columnBoundaries || []).map((boundary) => boundary / pageWidth)
 }
 
-function SavedImageOverlay({ image, zoom, editable, onEdit }: { image: ImageObjectRecord; zoom: number; editable: boolean; onEdit(image: ImageObjectRecord): void }) {
+function SavedImageOverlay({ image, zoom, editable, behindText, onEdit }: { image: ImageObjectRecord; behindText: boolean; zoom: number; editable: boolean; onEdit(image: ImageObjectRecord): void }) {
   useInterfaceLanguage()
   const [source, setSource] = useState('')
   useEffect(() => {
@@ -388,7 +388,7 @@ function SavedImageOverlay({ image, zoom, editable, onEdit }: { image: ImageObje
     setSource(url)
     return () => URL.revokeObjectURL(url)
   }, [image.data, image.format, image.id])
-  return <div className={`saved-image${editable ? ' editable' : ''}`} style={{ left: image.rect.x * zoom, top: image.rect.y * zoom, width: image.rect.width * zoom, height: image.rect.height * zoom, transform: `rotate(${image.rotation}deg)` }} title={editable ? ui("ui.clickAnAddedImageToEditItAgain") : image.name}
+  return <div className={`saved-image${editable ? ' editable' : ''}`} style={{ opacity: behindText ? .2 : undefined, left: image.rect.x * zoom, top: image.rect.y * zoom, width: image.rect.width * zoom, height: image.rect.height * zoom, transform: `rotate(${image.rotation}deg)` }} title={editable ? ui("ui.clickAnAddedImageToEditItAgain") : image.name}
     onPointerDown={(event) => { if (editable) event.stopPropagation() }} onClick={(event) => { if (!editable) return; event.stopPropagation(); onEdit(image) }}>
     {source && <img src={source} alt={image.name} draggable={false} />}
   </div>
@@ -484,7 +484,30 @@ function ImageDraftOverlay({ draft, zoom, bounds, busy = false, onChange, onConf
   </>
 }
 
-function PageTextEditor({ region, zoom, pageSize, initialColor, backgroundColor, initialCaret, onCancel, onSave }: { region: EditableTextRegion; zoom: number; pageSize: { width: number; height: number }; initialColor: string; backgroundColor: string; initialCaret: number; onCancel(): void; onSave(text: string, style: TextStyle, rect: PdfRect, onFailure: () => void): Promise<void> }) {
+function usePageToolbarPosition(actionsRef: React.RefObject<HTMLDivElement | null>, rect: PdfRect, zoom: number) {
+  useLayoutEffect(() => {
+    const actions = actionsRef.current, page = actions?.parentElement, viewer = page?.closest('.viewer')
+    if (!actions || !page || !viewer) return
+    const place = () => {
+      const area = viewer.getBoundingClientRect(), origin = page.getBoundingClientRect()
+      actions.style.maxWidth = `${Math.max(1, viewer.clientWidth - 16)}px`
+      actions.style.maxHeight = `${Math.max(1, viewer.clientHeight - 16)}px`
+      const width = actions.offsetWidth, height = actions.offsetHeight
+      const left = Math.max(area.left + 8, Math.min(origin.left + rect.x * zoom, area.left + viewer.clientWidth - width - 8))
+      const below = origin.top + (rect.y + rect.height) * zoom + 9
+      const above = origin.top + rect.y * zoom - height - 9
+      const top = Math.max(area.top + 8, Math.min(below + height <= area.top + viewer.clientHeight - 8 ? below : above, area.top + viewer.clientHeight - height - 8))
+      actions.style.left = `${left - origin.left}px`; actions.style.top = `${top - origin.top}px`
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(actions); observer.observe(viewer)
+    viewer.addEventListener('scroll', place); window.addEventListener('resize', place)
+    return () => { observer.disconnect(); viewer.removeEventListener('scroll', place); window.removeEventListener('resize', place) }
+  }, [actionsRef, rect, zoom])
+}
+
+function PageTextEditor({ region, canvas, zoom, pageSize, initialColor, backgroundColor, initialCaret, onCancel, onSave }: { region: EditableTextRegion; canvas: HTMLCanvasElement | null; zoom: number; pageSize: { width: number; height: number }; initialColor: string; backgroundColor: string; initialCaret: number; onCancel(): void; onSave(text: string, style: TextStyle, rect: PdfRect, onFailure: () => void): Promise<void> }) {
   const [text, setText] = useState(region.text)
   const [style, setStyle] = useState<TextStyle>({ ...region.style, color: initialColor })
   const [rect, setRect] = useState(region.rect)
@@ -535,48 +558,65 @@ function PageTextEditor({ region, zoom, pageSize, initialColor, backgroundColor,
   const sourceFont = style.sourceFont?.replace(/["']/g, '')
   const fontFamily = sourceFont ? `"${sourceFont}", ${fontCssFamily(style.font)}` : fontCssFamily(style.font)
   const fontOptions = fontOptionsFor(style.font)
-  const unchanged = rect === region.rect && text === region.text && pageTextPreservesStyle(region, style, initialColor)
+  const originalLayout = rect.width === region.rect.width && rect.height === region.rect.height && text === region.text && pageTextPreservesStyle(region, style, initialColor)
+  const unchanged = originalLayout && rect.x === region.rect.x && rect.y === region.rect.y
+  const preview = useRef<HTMLCanvasElement>(null)
+  const moving = originalLayout && !unchanged && !!canvas
+  useLayoutEffect(() => {
+    const copy = preview.current
+    if (!moving || !copy || !canvas) return
+    const sx = canvas.width / pageSize.width, sy = canvas.height / pageSize.height
+    const source = region.rect
+    copy.width = Math.max(1, Math.round(source.width * sx))
+    copy.height = Math.max(1, Math.round(source.height * sy))
+    copy.getContext('2d')?.drawImage(canvas, source.x * sx, source.y * sy, source.width * sx, source.height * sy, 0, 0, copy.width, copy.height)
+  }, [moving, canvas, region.rect, pageSize, zoom])
   const horizontalScale = (style.horizontalScale || 100) / 100
   const editorWidth = rect.width * zoom
   const editorHeight = rect.height * zoom
   const editorPosition = { left: rect.x * zoom, top: rect.y * zoom, width: editorWidth, height: editorHeight }
-  const toolbarWidth = Math.min(550, Math.max(300, pageSize.width * zoom - 12))
-  const toolbarLeft = Math.max(6, Math.min(pageSize.width * zoom - toolbarWidth - 6, rect.x * zoom))
-  const toolbarHeight = failed ? 106 : 78
-  const toolbarTop = rect.y * zoom >= toolbarHeight + 8 ? rect.y * zoom - toolbarHeight - 6 : Math.min(pageSize.height * zoom - toolbarHeight, rect.y * zoom + editorHeight + 7)
-  const submit = async () => {
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  usePageToolbarPosition(toolbarRef, rect, zoom)
+  const submit = async (value = text) => {
     if (savingRef.current) return
     savingRef.current = true; setSaving(true); setFailed(false)
-    try { await onSave(text, style, rect, () => setFailed(true)) } finally { savingRef.current = false; setSaving(false) }
+    try { await onSave(value, style, rect, () => setFailed(true)) } finally { savingRef.current = false; setSaving(false) }
   }
   return <>
     {!unchanged && <div className="page-text-edit-masks" aria-hidden>{region.sourceRects.map((rect, index) => <span key={index} style={{ left: rect.x * zoom, top: rect.y * zoom, width: rect.width * zoom, height: rect.height * zoom, color: backgroundColor, backgroundColor }} />)}</div>}
-    <textarea ref={textareaRef} className="page-text-inline-editor" value={text} dir="auto" wrap="soft" aria-label={ui("ui.editPageTextContent")} spellCheck={false} readOnly={saving}
-      style={{ ...editorPosition, width: editorWidth / horizontalScale, transform: horizontalScale === 1 ? undefined : `scaleX(${horizontalScale})`, transformOrigin: 'left center', paddingTop: paragraphBefore * zoom, paddingBottom: paragraphAfter * zoom, color: unchanged ? 'transparent' : style.color, caretColor: style.color, backgroundColor: 'transparent', fontFamily, fontSize: style.size * zoom, fontWeight: style.bold ? 700 : 400, fontStyle: style.italic ? 'italic' : 'normal', letterSpacing: (style.letterSpacing || 0) * zoom, textAlign: style.align, lineHeight }}
+    {moving && <canvas ref={preview} aria-hidden className="page-text-move-preview" style={editorPosition} />}
+    <textarea ref={textareaRef} className="page-text-inline-editor" value={text} dir="auto" wrap={originalLayout ? "off" : "soft"} aria-label={ui("ui.editPageTextContent")} spellCheck={false} readOnly={saving}
+      style={{ ...editorPosition, width: editorWidth / horizontalScale, transform: horizontalScale === 1 ? undefined : `scaleX(${horizontalScale})`, transformOrigin: 'left center', paddingTop: paragraphBefore * zoom, paddingBottom: paragraphAfter * zoom, color: originalLayout ? 'transparent' : style.color, overflow: originalLayout ? 'hidden' : 'auto', caretColor: style.color, backgroundColor: 'transparent', fontFamily, fontSize: style.size * zoom, fontWeight: style.bold ? 700 : 400, fontStyle: style.italic ? 'italic' : 'normal', letterSpacing: (style.letterSpacing || 0) * zoom, textAlign: style.align, lineHeight }}
       onChange={(event) => setText(event.target.value)} onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => { event.stopPropagation(); if (event.nativeEvent.isComposing) return; if (event.key === 'Escape' && !savingRef.current) onCancel(); else if ((event.ctrlKey || event.metaKey) && (event.key === 'Enter' || event.key.toLowerCase() === 's')) { event.preventDefault(); void submit() } }} />
     <div className="page-text-edit-frame" style={editorPosition}>{(['nw', 'ne', 'se', 'sw'] as const).map(corner =>
       <button key={corner} type="button" className={`text-object-resize ${corner}`} disabled={saving} aria-label={ui('ui.dragHandleToResizeTextBox')} title={ui('ui.dragHandleToResizeTextBox')} {...geometryHandle(corner)} />)}
     </div>
-    <div className="page-text-format-toolbar" style={{ left: toolbarLeft, top: toolbarTop, width: toolbarWidth }} onPointerDown={(event) => event.stopPropagation()}>
+    <div ref={toolbarRef} className="page-text-format-toolbar" onPointerDown={(event) => event.stopPropagation()}>
       {failed && <div className="page-text-save-status" role="status">{ui('ui.pageTextSaveFailed')}</div>}
       <div className="format-toolbar-row"><button type="button" className="page-text-move" disabled={saving} aria-label={ui('ui.dragPageTextToMove')} title={ui('ui.dragPageTextToMove')} {...geometryHandle('move')}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v16M2 10h16M7 5l3-3 3 3M7 15l3 3 3-3M5 7l-3 3 3 3M15 7l3 3-3 3" /></svg>
       </button>
         <label title={ui("ui.font")}><select aria-label={ui("ui.font")} value={style.sourceFont ? '' : normalizeFontFamily(style.font)} disabled={saving} onChange={(event) => setStyle({ ...style, font: event.target.value || region.style.font, sourceFont: event.target.value ? undefined : region.style.sourceFont })}><option value="">{ui("ui.originalFont")}</option>{fontOptions.map((option) => <option key={option.value} value={option.value}>{translateUiText(option.value)}</option>)}</select></label>
-        <label className="format-size" title={ui("ui.fontSize")}><input aria-label={ui("ui.fontSize")} type="number" min="6" max="144" step=".5" value={style.size} onChange={(event) => setStyle({ ...style, size: Math.max(6, Math.min(144, Number(event.target.value) || 6)) })} /></label>
+        <label className="format-size" title={ui("ui.fontSize")}><RatioInput aria-label={ui("ui.fontSize")} min={6} max={144} decimals={2} value={style.size} disabled={saving} onCommit={size => setStyle(current => ({ ...current, size }))} /></label>
         <button type="button" disabled={saving} className={style.bold ? 'active' : ''} aria-label={ui("ui.bold")} title={ui("ui.bold")} onClick={() => setStyle({ ...style, bold: !style.bold })}><b>B</b></button>
         <button type="button" disabled={saving} className={style.italic ? 'active' : ''} aria-label={ui("ui.italic")} title={ui("ui.italic")} onClick={() => setStyle({ ...style, italic: !style.italic })}><i>I</i></button>
         <label className="format-color" title={ui("ui.textColor")}><input aria-label={ui("ui.textColor")} type="color" value={style.color} onChange={(event) => setStyle({ ...style, color: event.target.value })} /></label>
-        <span className="toolbar-spacer" /><button type="button" disabled={saving} className="toolbar-cancel" onClick={onCancel}>{ui("ui.cancel")}</button><button type="button" disabled={saving} className="primary toolbar-apply" onClick={() => void submit()}>{ui("ui.apply")}</button>
+        <span className="toolbar-spacer" />
+        <button type="button" disabled={saving} className="toolbar-delete" aria-label={ui("ui.deleteTextBox")} title={ui("ui.deleteTextBox")} onClick={() => void submit('')}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M7 5V3h6v2M5 5l1 12h8l1-12M8.5 8v6m3-6v6" /></svg>
+        </button>
+        <button type="button" disabled={saving} className="toolbar-cancel" onClick={onCancel}>{ui("ui.cancel")}</button><button type="button" disabled={saving} className="primary toolbar-apply" onClick={() => void submit()}>{ui("ui.apply")}</button>
       </div>
       <div className="format-toolbar-row secondary"><span className="format-group-label">{ui("ui.paragraph")}</span>
         {(['left', 'center', 'right'] as const).map((align) => <button type="button" key={align} className={style.align === align ? 'active' : ''} aria-label={align === 'left' ? ui("ui.left") : align === 'center' ? ui("ui.center") : ui("ui.right")} title={align === 'left' ? ui("ui.left") : align === 'center' ? ui("ui.center") : ui("ui.right")} onClick={() => setStyle({ ...style, align })}><span className={`align-glyph ${align}`} /></button>)}
         <label className="format-line-height" title={ui("ui.paragraphLineSpacing")}><select aria-label={ui("ui.paragraphLineSpacing")} value={lineHeight} onChange={(event) => setStyle({ ...style, lineHeight: Number(event.target.value) })}>{![1, 1.25, 1.5, 2].includes(lineHeight) && <option value={lineHeight}>{Number(lineHeight.toFixed(4))}×</option>}<option value="1">{ui("ui.compact")}</option><option value="1.25">{ui("ui.body")}</option><option value="1.5">{ui("ui.relaxed")}</option><option value="2">{ui("ui.double")}</option></select></label>
         <label className="format-number" title={ui("ui.spaceBeforeParagraph")}><span>{ui("ui.before")}</span><input aria-label={ui("ui.spaceBeforeParagraph")} type="number" min="0" max="144" step=".5" value={paragraphBefore} onChange={(event) => setStyle({ ...style, paragraphBefore: Math.max(0, Math.min(144, Number(event.target.value) || 0)) })} /></label>
         <label className="format-number" title={ui("ui.spaceAfterParagraph")}><span>{ui("ui.after")}</span><input aria-label={ui("ui.spaceAfterParagraph")} type="number" min="0" max="144" step=".5" value={paragraphAfter} onChange={(event) => setStyle({ ...style, paragraphAfter: Math.max(0, Math.min(144, Number(event.target.value) || 0)) })} /></label>
-        <span className="toolbar-divider" /><span className="format-group-label">{ui("ui.character")}</span>
-        <label className="format-number" title={ui("ui.characterSpacing")}><span>{ui("ui.spacing")}</span><input aria-label={ui("ui.characterSpacing")} type="number" min="-5" max="20" step=".1" value={style.letterSpacing || 0} onChange={(event) => setStyle({ ...style, letterSpacing: Math.max(-5, Math.min(20, Number(event.target.value) || 0)) })} /></label>
-        <label className="format-number format-width" title={ui("ui.textWidthScale")}><span>{ui("ui.width")}</span><RatioInput aria-label={ui("ui.textWidth")} min={50} max={200} value={style.horizontalScale || 100} onCommit={value=>setStyle(current=>({...current,horizontalScale:value}))} /><em>%</em></label>
+        <div className="format-character-group">
+          <span className="toolbar-divider" /><span className="format-group-label">{ui("ui.character")}</span>
+          <label className="format-number" title={ui("ui.characterSpacing")}><span>{ui("ui.spacing")}</span><input aria-label={ui("ui.characterSpacing")} type="number" min="-5" max="20" step=".1" value={style.letterSpacing || 0} onChange={(event) => setStyle({ ...style, letterSpacing: Math.max(-5, Math.min(20, Number(event.target.value) || 0)) })} /></label>
+          <label className="format-number format-width" title={ui("ui.textWidthScale")}><span>{ui("ui.width")}</span><RatioInput aria-label={ui("ui.textWidth")} min={50} max={200} value={style.horizontalScale || 100} onCommit={value=>setStyle(current=>({...current,horizontalScale:value}))} /><em>%</em></label>
+        </div>
       </div>
     </div>
   </>
@@ -587,26 +627,7 @@ function CropDraftOverlay({ rect, zoom, bounds, marginMm, onMarginChange, onChan
   const actionsRef = useRef<HTMLDivElement>(null)
   const [marginInput, setMarginInput] = useState(String(marginMm))
   useEffect(() => setMarginInput(String(marginMm)), [marginMm])
-  useLayoutEffect(() => {
-    const actions = actionsRef.current, page = actions?.parentElement, viewer = page?.closest('.viewer')
-    if (!actions || !page || !viewer) return
-    const place = () => {
-      const area = viewer.getBoundingClientRect(), origin = page.getBoundingClientRect()
-      actions.style.maxWidth = `${Math.max(1, area.width - 16)}px`
-      actions.style.maxHeight = `${Math.max(1, area.height - 16)}px`
-      const width = actions.offsetWidth, height = actions.offsetHeight
-      const left = Math.max(area.left + 8, Math.min(origin.left + rect.x * zoom, area.right - width - 8))
-      const below = origin.top + (rect.y + rect.height) * zoom + 9
-      const above = origin.top + rect.y * zoom - height - 9
-      const top = Math.max(area.top + 8, Math.min(below + height <= area.bottom - 8 ? below : above, area.bottom - height - 8))
-      actions.style.left = `${left - origin.left}px`; actions.style.top = `${top - origin.top}px`
-    }
-    place()
-    const observer = new ResizeObserver(place)
-    observer.observe(actions); observer.observe(viewer)
-    viewer.addEventListener('scroll', place); window.addEventListener('resize', place)
-    return () => { observer.disconnect(); viewer.removeEventListener('scroll', place); window.removeEventListener('resize', place) }
-  }, [rect, zoom])
+  usePageToolbarPosition(actionsRef, rect, zoom)
   const begin = (handle: CropHandle, event: React.PointerEvent) => {
     if (event.button !== 0) return
     event.preventDefault(); event.stopPropagation()
@@ -855,15 +876,6 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
       const selectableItems = selectionTextItems(items, operators, OPS)
       const graphics = pageGraphics(operators, viewport.transform as Matrix, OPS)
       const classifyMargins = (words: WordBox[]) => classifyPageMargins(words,viewport,graphics,peers,pageIndex === 0)
-      const rebuild = (override?: PageLayoutOverride) => {
-        const layoutWords = textItemsToWordBoxes(selectableItems, content.styles, viewport.transform as [number, number, number, number, number, number], fontDetails, scaledLayoutOverride(override, viewport.width, viewport.height), graphics, classifyMargins)
-        const visuals = detectPageVisuals(layoutWords, graphics, viewport)
-        const nextWords = isolateVisualWords(layoutWords, visuals)
-        setPageVisuals(visuals); setWords(nextWords); onTextMap(pageIndex, nextWords, visuals)
-        if (override?.columnBoundaries === undefined) setAutomaticBoundaries(automaticBoundaryFractions(nextWords, viewport.width))
-      }
-      rebuildTextMapRef.current = rebuild
-      rebuild(layoutOverrideRef.current)
       const itemsByBlock = new Map(savedBlocks.map(block => [block.id, [] as TextItem[]]))
       const ungrouped: TextItem[] = [], scopes: Array<TextItem[] | undefined> = []
       if (savedBlocks.length) for (const item of content.items) {
@@ -874,12 +886,7 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
           scopes.push((tag.startsWith(PAGE_TEXT_BLOCK_PREFIX) ? itemsByBlock.get(tag) : undefined) ?? scopes.at(-1))
         }
       }
-      const recognize = (textItems: TextItem[]) => textItemsToEditableRegions(textItems, content.styles, viewport.transform as Matrix, fontDetails)
-      const regions = recognize(savedBlocks.length ? ungrouped : items)
-      const layout = textItemsToWordBoxes(selectableItems, content.styles, viewport.transform as Matrix, fontDetails, undefined, graphics, classifyMargins)
-      const boundaries = layout[0]?.columnBoundaries || [], margin = Math.max(12, Math.min(...layout.map(word => word.rect.x)))
-      const longEdges = regions.flatMap(region => region.lines.filter(line => line.rect.width > viewport.width * .45).map(line => line.rect.x + line.rect.width)).sort((a, b) => a - b)
-      const bodyRight = longEdges.length >= 3 ? longEdges[Math.floor(longEdges.length * .75)] : viewport.width - margin
+      const recognize = (textItems: TextItem[], boundaries?: number[]) => textItemsToEditableRegions(textItems, content.styles, viewport.transform as Matrix, fontDetails, boundaries)
       const savedRegions: EditableTextRegion[] = savedBlocks.map(block => {
         const parts = recognize(itemsByBlock.get(block.id) || [])
         return { id: block.id, savedBlock: true, text: block.text, rect: block.rect,
@@ -887,11 +894,25 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
           sourceRects: parts.flatMap(part => part.sourceRects), nativeFonts: parts[0]?.nativeFonts,
           style: { ...block.style, sourceFont: parts[0]?.style.sourceFont } }
       })
-      setTextRegions([...regions.map(region => {
-        const edge = boundaries.find(boundary => boundary > region.rect.x + region.rect.width / 2)
-        const right = edge ? edge - region.style.size * .5 : boundaries.length ? viewport.width - margin : bodyRight
-        return { ...region, layoutWidth: Math.max(region.rect.width, right - region.rect.x) }
-      }), ...savedRegions])
+      const rebuild = (override?: PageLayoutOverride) => {
+        const layoutWords = textItemsToWordBoxes(selectableItems, content.styles, viewport.transform as [number, number, number, number, number, number], fontDetails, scaledLayoutOverride(override, viewport.width, viewport.height), graphics, classifyMargins)
+        const visuals = detectPageVisuals(layoutWords, graphics, viewport)
+        const nextWords = isolateVisualWords(layoutWords, visuals)
+        setPageVisuals(visuals); setWords(nextWords); onTextMap(pageIndex, nextWords, visuals)
+        if (override?.columnBoundaries === undefined) setAutomaticBoundaries(automaticBoundaryFractions(nextWords, viewport.width))
+        const boundaries = layoutWords[0]?.columnBoundaries || []
+        const regions = recognize(savedBlocks.length ? ungrouped : items, boundaries)
+        const margin = Math.max(12, Math.min(...layoutWords.map(word => word.rect.x)))
+        const longEdges = regions.flatMap(region => region.lines.filter(line => line.rect.width > viewport.width * .45).map(line => line.rect.x + line.rect.width)).sort((a, b) => a - b)
+        const bodyRight = longEdges.length >= 3 ? longEdges[Math.floor(longEdges.length * .75)] : viewport.width - margin
+        setTextRegions([...regions.map(region => {
+          const edge = boundaries.find(boundary => boundary > region.rect.x + region.rect.width / 2)
+          const right = edge ? edge - region.style.size * .5 : boundaries.length ? viewport.width - margin : bodyRight
+          return { ...region, layoutWidth: Math.max(region.rect.width, right - region.rect.x) }
+        }), ...savedRegions])
+      }
+      rebuildTextMapRef.current = rebuild
+      rebuild(layoutOverrideRef.current)
     }).catch((error) => {
       if (cancelled || (rangeSource && error?.message === 'pdf.largeReadLimit')) return
       textLoadedRef.current = false
@@ -1281,7 +1302,7 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
   const insertPreview = hoverInsert && insertionMarkerRect(hoverInsert)
   const contextAnnotation = menu?.annotation && (annotations.find(annotation => annotation.id === menu.annotation!.id) || menu.annotation)
   const quickToolbarVisible = annotationMode && showSelectionToolbar && Boolean(activeSelection?.text) && !menu
-  return <div className="pdf-sheet" style={{ width: size.width * zoom }}>{inlineMode && <PageAnnotationSummary annotations={annotations} />}<div className={`pdf-page tool-${tool}`} ref={pageRef} data-page={pageIndex} data-page-width={size.width} data-page-height={size.height} tabIndex={-1} style={{ width: size.width * zoom, height: size.height * zoom, backgroundImage: pageBackdrop ? 'url(' + pageBackdrop + ')' : undefined, backgroundSize: '100% 100%', zIndex: menu || boundaryEditing ? 100 : quickToolbarVisible ? 80 : inlineMode && inlineAnnotationId && annotations.some(annotation => annotation.id === inlineAnnotationId) ? 40 : imageDraft || cropDraft ? 30 : undefined }}
+  return <div className="pdf-sheet" style={{ width: size.width * zoom }}>{inlineMode && <PageAnnotationSummary annotations={annotations} />}<div className={`pdf-page tool-${tool}`} ref={pageRef} data-page={pageIndex} data-page-width={size.width} data-page-height={size.height} tabIndex={-1} style={{ width: size.width * zoom, height: size.height * zoom, backgroundImage: pageBackdrop ? 'url(' + pageBackdrop + ')' : undefined, backgroundSize: '100% 100%', zIndex: menu || boundaryEditing || pageTextEditor ? 100 : quickToolbarVisible ? 80 : inlineMode && inlineAnnotationId && annotations.some(annotation => annotation.id === inlineAnnotationId) ? 40 : imageDraft || cropDraft ? 30 : undefined }}
     onKeyDown={handleKeyDown}
     onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerCancel} onLostPointerCapture={handlePointerCancel} onPointerLeave={() => setHoverInsert(undefined)} onDoubleClick={handleDoubleClick} onContextMenu={handleContext}>
     <canvas ref={canvasRef} />
@@ -1324,8 +1345,8 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
         setCitationPopup(undefined)
         onVisualReference(match.target, event.currentTarget)
       }} />))}
-    {tool === 'edit_text' && activePage && editableRegions.map((region) => <button type="button" key={region.id} className={`page-text-region${pageTextEditor?.region.id === region.id ? ' active' : ''}`} data-font-size={region.style.size} data-saved-block={region.savedBlock ? region.id : undefined} aria-label={`${ui("ui.editText2")}${region.text.slice(0, 40)}`} title={ui("ui.clickToEditThisText")} style={{ left: region.rect.x * zoom - 2, top: region.rect.y * zoom - 2, width: Math.max(8, region.rect.width * zoom + 4), height: Math.max(8, region.rect.height * zoom + 4) }} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); openPageTextEditor(region, pointFor(event)) }} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openPageTextEditor(region, pointFor(event)) }} />)}
-    {tool === 'edit_text' && activePage && pageTextEditor && <PageTextEditor key={pageTextEditor.region.id} region={pageTextEditor.region} zoom={zoom} pageSize={size} initialColor={pageTextEditor.foreground} backgroundColor={pageTextEditor.background} initialCaret={pageTextEditor.caretOffset} onCancel={() => setPageTextEditor(undefined)} onSave={async (text, style, targetRect, onFailure) => { const saved = await onAction({ pageIndex, tool: 'edit_text', pageTextEdit: { region: pageTextEditor.region, text, style, targetRect, backgroundColor: pageTextEditor.background, preserveSourceAppearance: pageTextPreservesStyle(pageTextEditor.region, style, pageTextEditor.foreground), onFailure } }); if (saved !== false) setPageTextEditor(undefined) }} />}
+    {tool === 'edit_text' && activePage && editableRegions.map((region) => <button type="button" key={region.id} className={`page-text-region${pageTextEditor?.region.id === region.id ? ' active' : ''}`} data-font-size={region.style.size} data-saved-block={region.savedBlock ? region.id : undefined} aria-label={`${ui("ui.editText2")}${region.text.slice(0, 40)}`} title={ui("ui.clickToEditThisText")} style={{ left: region.rect.x * zoom, top: region.rect.y * zoom, width: region.rect.width * zoom, height: region.rect.height * zoom }} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); openPageTextEditor(region, pointFor(event)) }} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openPageTextEditor(region, pointFor(event)) }} />)}
+    {tool === 'edit_text' && activePage && pageTextEditor && <PageTextEditor canvas={canvasRef.current} key={pageTextEditor.region.id} region={pageTextEditor.region} zoom={zoom} pageSize={size} initialColor={pageTextEditor.foreground} backgroundColor={pageTextEditor.background} initialCaret={pageTextEditor.caretOffset} onCancel={() => setPageTextEditor(undefined)} onSave={async (text, style, targetRect, onFailure) => { const saved = await onAction({ pageIndex, tool: 'edit_text', pageTextEdit: { region: pageTextEditor.region, text, style, targetRect, backgroundColor: pageTextEditor.background, preserveSourceAppearance: pageTextPreservesStyle(pageTextEditor.region, style, pageTextEditor.foreground), onFailure } }); if (saved !== false) setPageTextEditor(undefined) }} />}
     {activeSelection?.rects.map((rect, index) => <div key={index} className="text-selection" style={{ left: rect.x * zoom, top: rect.y * zoom, width: rect.width * zoom, height: rect.height * zoom }} />)}
     {textFocus?.text && textFocus.token > 0 && textFocus.text && preciseFocus?.rects.map((rect, index) => <div key={`precise-focus-${textFocus.token}-${index}`} className="annotation-focus-ring insight-focus-ring" style={{ left: rect.x * zoom - 2, top: rect.y * zoom - 2, width: Math.max(6, rect.width * zoom + 4), height: Math.max(6, rect.height * zoom + 4) }} />)}
     {showVisualRegions && pageVisuals.map((visual, index) => <div key={`visual-${index}`} className={`page-visual-region ${visual.kind}`} data-visual-label={visual.label} style={{ left: visual.rect.x * zoom, top: visual.rect.y * zoom, width: visual.rect.width * zoom, height: visual.rect.height * zoom }}><span style={visual.rect.y * zoom < 28 ? {top:2,transform:'none'} : undefined}>{translateUiText(visual.label)}</span></div>)}
@@ -1341,7 +1362,7 @@ function PdfPage({ initialSize, schedulePaint, rangeSource, pageBackdrop, inline
     {textCaret && !activeSelection && !crossSelecting && <div className="text-caret" style={{ left: textCaret.x * zoom, top: textCaret.y * zoom, height: Math.max(8, textCaret.height * zoom) }} />}
     {drag && !canSelectText && <div className="area-selection" style={{ left: Math.min(drag.start.x, drag.current.x) * zoom, top: Math.min(drag.start.y, drag.current.y) * zoom, width: Math.abs(drag.current.x - drag.start.x) * zoom, height: Math.abs(drag.current.y - drag.start.y) * zoom }} />}
     {tool === 'crop' && cropDraft && <CropDraftOverlay busy={cropBusy} marginMm={cropMarginMm} onMarginChange={saveCropMargin} onSmartCrop={() => void smartCrop()} rect={cropDraft} zoom={zoom} bounds={size} onChange={changeCropDraft} onCancel={() => changeCropDraft(undefined)} onConfirm={() => { onAction({ pageIndex, tool: 'crop', rect: cropDraft }); changeCropDraft(undefined) }} />}
-    {imageObjects.filter((image) => image.id !== imageDraft?.id).map((image) => <SavedImageOverlay key={image.id} image={image} zoom={zoom} editable={editableTextObjects && tool !== 'crop'} onEdit={onImageEdit} />)}
+    {imageObjects.filter((image) => image.id !== imageDraft?.id).map((image) => <SavedImageOverlay key={image.id} image={image} zoom={zoom} behindText={tool === 'edit_text' && activePage && editableRegions.some(region => rectsOverlap(region.rect, image.rect))} editable={editableTextObjects && tool !== 'crop' && tool !== 'edit_text'} onEdit={onImageEdit} />)}
     {imageDraft && <ImageDraftOverlay draft={imageDraft} zoom={zoom} bounds={size} busy={imageDraftBusy} onChange={onImageDraftChange} onConfirm={onImageDraftConfirm} onCancel={onImageDraftCancel} onDelete={onImageDraftDelete} pageCount={document.numPages} onPage={onImageDraftPage} />}
     {tool === 'insert' && insertPreview && <div className="insert-preview" style={{ left: insertPreview.x * zoom, top: insertPreview.y * zoom, width: insertPreview.width * zoom, height: insertPreview.height * zoom }}><InsertionMarker width={insertPreview.width} height={insertPreview.height}/></div>}
     {quickToolbarVisible && activeSelection && <SelectionAnnotationToolbar selection={activeSelection} zoom={zoom} pageSize={size} onChoose={chooseQuickAnnotation} />}

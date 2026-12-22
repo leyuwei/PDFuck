@@ -1,3 +1,4 @@
+import { rectsOverlap } from './geometry'
 import { captionLabel, captionMarkerPattern, captionNumberPattern } from './caption-label'
 import { pageLineNumbers } from './page-line-numbers'
 import type { TextItem, TextStyle as PdfJsTextStyle } from 'pdfjs-dist/types/src/display/api'
@@ -596,7 +597,7 @@ function itemRect(item: TextItem, style: PdfJsTextStyle | undefined, viewportTra
   return { rect: { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }, fontHeight, origin: { x: left, y: top } }
 }
 
-export function textItemsToEditableRegions(items: TextItem[], styles: Record<string, PdfJsTextStyle>, viewportTransform: Matrix, fontDetails: Record<string, PdfFontDetails> = {}): EditableTextRegion[] {
+export function textItemsToEditableRegions(items: TextItem[], styles: Record<string, PdfJsTextStyle>, viewportTransform: Matrix, fontDetails: Record<string, PdfFontDetails> = {}, columnBoundaries: number[] = []): EditableTextRegion[] {
   const nativeFonts = Object.fromEntries(Object.entries(fontDetails).flatMap(([name, details]) => details.native ? [[name, details.native]] : []))
   interface Fragment { index: number; text: string; rect: PdfRect; style: TextStyle; baselineY: number; baselineX: number; font: string; rtl: boolean; lineBreakAfter: boolean }
   interface TextLine { fragments: Fragment[]; rect: PdfRect; style: TextStyle; baselineY: number; closed: boolean }
@@ -646,6 +647,17 @@ export function textItemsToEditableRegions(items: TextItem[], styles: Record<str
     }]
   }).sort((left, right) => left.baselineY - right.baselineY || left.rect.x - right.rect.x)
 
+  // Process neighbors in reading order even when fallback fonts have slightly different baselines.
+  for (let start = 0; start < fragments.length;) {
+    const first = fragments[start]
+    let end = start + 1
+    while (end < fragments.length && fragments[end].baselineY - first.baselineY <= first.style.size * .2) end++
+    const row = fragments.slice(start, end).sort((a, b) => a.rect.x - b.rect.x)
+    for (const [index, fragment] of row.entries()) fragments[start + index] = fragment
+    start = end
+  }
+  const acrossGutter = (a: PdfRect, b: PdfRect) => columnBoundaries.some(x =>
+    a.x + a.width <= x && b.x >= x || b.x + b.width <= x && a.x >= x)
   const lines: TextLine[] = []
   for (const fragment of fragments) {
     const smallFragment = Array.from(fragment.text.trim()).length <= 2
@@ -657,6 +669,21 @@ export function textItemsToEditableRegions(items: TextItem[], styles: Record<str
         if (baselineDistance > Math.max(.9, smallestSize * .24)) return []
         const nearest = line.fragments.reduce((best, item) => Math.abs(gapFrom(item)) < Math.abs(gapFrom(best)) ? item : best)
         const gap = gapFrom(nearest)
+        if (gap > smallestSize * 3 || acrossGutter(line.rect, fragment.rect)) return []
+        if (gap > 0) {
+          const combined = union(line.rect, fragment.rect)
+          if (lines.some(other => other !== line && rectsOverlap(other.rect, combined, .5))) return []
+        }
+        // Adjacent scripts often alternate PDF fonts within a single word or sentence.
+        const hanging = /[，。：；）】]$/u.test(nearest.text) || /^[（【]/u.test(fragment.text)
+        const emphasis = nearest.style.bold !== fragment.style.bold || nearest.style.italic !== fragment.style.italic
+        const inline = baselineDistance <= smallestSize * .12 && /[\p{L}\p{N}]/u.test(nearest.text) && /[\p{L}\p{N}]/u.test(fragment.text)
+        const wordGap = emphasis && inline && !line.closed ? .9 : .5
+        if (nearest.rtl === fragment.rtl && gap >= -smallestSize * (hanging ? .6 : .25) && gap <= smallestSize * wordGap &&
+            Math.abs(nearest.style.size - fragment.style.size) <= smallestSize * .1 &&
+            (inline || !line.closed && !emphasis)) {
+          return [{ line, distance: Math.abs(gap) + baselineDistance }]
+        }
         const compact = smallFragment || Array.from(nearest.text.trim()).length <= 2
         const detachedGlyph = compact && baselineDistance <= Math.max(.65, smallestSize * .15) &&
           Math.abs(line.style.size - fragment.style.size) <= Math.max(1, smallestSize * .15) &&
@@ -685,7 +712,7 @@ export function textItemsToEditableRegions(items: TextItem[], styles: Record<str
     const candidate = blocks
       .map((block) => {
         const previous = block.lines.at(-1)!
-        if (!compatible(previous.style, line.style)) return undefined
+        if (acrossGutter(block.rect, line.rect) || !compatible(previous.style, line.style)) return undefined
         const verticalGap = line.rect.y - previous.rect.y - previous.rect.height
         const maxGap = Math.max(previous.style.size, line.style.size)
         if (verticalGap < -Math.min(previous.rect.height, line.rect.height) * 0.2 || verticalGap > maxGap) return undefined
@@ -708,6 +735,9 @@ export function textItemsToEditableRegions(items: TextItem[], styles: Record<str
         const centeredLine = centerDistance <= size * 1.6 && overlapRatio >= 0.6
         const related = alignedEdge || centeredLine
         if (!related) return undefined
+        // The bounding box of a paragraph must not swallow a label, column or superscript.
+        const combined = union(block.rect, line.rect)
+        if (lines.some(other => other !== line && rectsOverlap(combined, other.rect, .5) && !block.lines.includes(other))) return undefined
         return { block, score: Math.max(0, verticalGap) * 4 + Math.min(leftDistance, rightDistance, centerDistance) }
       })
       .filter((value): value is { block: TextBlock; score: number } => Boolean(value))
@@ -735,7 +765,9 @@ export function textItemsToEditableRegions(items: TextItem[], styles: Record<str
         block.style.lineHeight = ratio
         const lefts = block.lines.map((line) => line.rect.x), rights = block.lines.map((line) => line.rect.x + line.rect.width), centers = block.lines.map((line) => line.rect.x + line.rect.width / 2)
         const spread = (values: number[]) => Math.max(...values) - Math.min(...values)
-        if (spread(centers) < block.style.size * 0.4 && spread(lefts) > block.style.size * 0.7) block.style.align = 'center'
+        const indented = lefts[0] - lefts[1] > block.style.size * .7 && spread(lefts.slice(1)) < block.style.size * .4
+        if (indented) block.style.align = 'left'
+        else if (spread(centers) < block.style.size * 0.4 && spread(lefts) > block.style.size * 0.7) block.style.align = 'center'
         else if (spread(rights) < block.style.size * 0.4 && spread(lefts) > block.style.size * 0.7) block.style.align = 'right'
       } else block.style.lineHeight = 1
       const sourceRects = block.lines.flatMap((line) => line.fragments.map((fragment) => fragment.rect))
