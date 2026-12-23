@@ -13,6 +13,7 @@ const root = path.resolve(__dirname, '../..')
 const release = path.join(root, 'release')
 const resize = process.argv.includes('--resize')
 const release241 = process.argv.includes('--2.4.1')
+const themeRevision = release241 && process.argv.includes('--theme')
 const columnsRevision = release241 && process.argv.includes('--columns')
 const release240 = process.argv.includes('--2.4.0')
 const hyphenRevision = release240 && process.argv.includes('--hyphens')
@@ -28,7 +29,7 @@ const memoryUiRevision = release230 && process.argv.includes('--memory-ui')
 const windowResizeRevision = release230 && process.argv.includes('--window-resize')
 const fixedPromptsRevision = release230 && process.argv.includes('--fixed-prompts')
 const dialogLayoutRevision = release230 && process.argv.includes('--dialog-layout')
-const output = path.join(root, 'tests/output', columnsRevision ? 'release-2.4.1-columns' : release241 ? 'release-2.4.1' : hyphenRevision ? 'release-2.4.0-hyphens' : release240 ? 'release-2.4.0' : release233 ? 'release-2.3.3' : release232 ? 'release-2.3.2' : release231 ? 'release-2.3.1'
+const output = path.join(root, 'tests/output', themeRevision ? 'release-2.4.1-theme' : columnsRevision ? 'release-2.4.1-columns' : release241 ? 'release-2.4.1' : hyphenRevision ? 'release-2.4.0-hyphens' : release240 ? 'release-2.4.0' : release233 ? 'release-2.3.3' : release232 ? 'release-2.3.2' : release231 ? 'release-2.3.1'
   : dialogLayoutRevision ? 'release-2.3.0-dialog-layout'
   : fixedPromptsRevision ? 'release-2.3.0-fixed-prompts'
   : windowResizeRevision ? 'release-2.3.0-window-resize'
@@ -142,7 +143,10 @@ async function main() {
   assert.ok(yaml.includes(path.basename(installer)) && yaml.includes(hash(fs.readFileSync(installer), 'sha512', 'base64')))
   const source = JSON.parse(fs.readFileSync(path.join(output, release241 || release240 || release233 || release232 || release231 || release230 ? 'source/ui.json' : resize ? 'source/results.json' : 'source/results-table-original.json'), 'utf8'))
   const packaged = JSON.parse(fs.readFileSync(path.join(output, release241 || release240 || release233 || release232 || release231 || release230 ? 'packaged/ui.json' : 'packaged/results.json'), 'utf8'))
-  if (columnsRevision) {
+  if (themeRevision) {
+    assert.deepEqual(source,{version,languages:10,bookmark:true,hint:true,missing:true})
+    assert.deepEqual(packaged,source)
+  } else if (columnsRevision) {
     assert.equal(source.version,version)
     assert.equal(source.lines,8)
     assert.ok(source.first.runs > 0 && source.first.runs === source.second.runs)
@@ -247,7 +251,7 @@ async function main() {
     const data = fs.readFileSync(file)
     return { file, bytes:data.length, sha256:hash(data), ...binaries[index] }
   })
-  const report = { product:'PDFuck', version, ...(columnsRevision ? { revision:'two-column-native-move' } : {}), ...(hyphenRevision ? { revision:'lab-hyphens-and-archive-icon' } : {}), ...(resize ? { revision:'floating-window-resize' } : {}),
+  const report = { product:'PDFuck', version, ...(themeRevision ? { revision:'theme-and-missing-files' } : {}), ...(columnsRevision ? { revision:'two-column-native-move' } : {}), ...(hyphenRevision ? { revision:'lab-hyphens-and-archive-icon' } : {}), ...(resize ? { revision:'floating-window-resize' } : {}),
     ...(floating ? { revision: 'floating-window-layout', floating } : {}),
     ...(annotation ? { revision: 'annotation-suggestion-layout', annotation } : {}),
     ...(caret ? { revision: 'pdf-text-caret', caret } : {}),

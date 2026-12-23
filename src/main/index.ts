@@ -28,7 +28,7 @@ import { PDFDocument } from 'pdf-lib'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { constants } from 'node:fs'
-import { copyFile, link, mkdir, mkdtemp, open, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, link, mkdir, mkdtemp, open, readFile, readdir, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { basename, delimiter, dirname, extname, join, parse, resolve } from 'node:path'
@@ -441,15 +441,20 @@ async function renderPdfium(path: string, index: number, width: number, height: 
   return nativeImage.createFromBitmap(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { width, height }).toPNG()
 }
 
+function documentAccessError(error: NodeJS.ErrnoException): never {
+  if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw new Error('ui.fileMissing')
+  throw error
+}
+
 async function openPdfAt(path: string, owner: WebContents) {
   if (typeof path !== 'string' || !isDocumentPath(path)) throw new Error('md.invalid')
   const absolute = resolve(path)
   if (isTextPath(absolute)) {
-    const { source: markdown, encoding, lineEnding } = await readTextDocument(absolute)
+    const { source: markdown, encoding, lineEnding } = await readTextDocument(absolute).catch(documentAccessError)
     await rememberRecentPdf(absolute).catch(() => undefined)
     return { path: absolute, name: basename(absolute), data: new Uint8Array(), credentialKey: '', markdown, encoding, lineEnding }
   }
-  const file = await open(absolute, 'r')
+  const file = await open(absolute, 'r').catch(documentAccessError)
   let retain = false
   try {
     const stat = await file.stat()
@@ -1148,11 +1153,11 @@ app.whenReady().then(async () => {
     requireMainWindow(event.sender)
     return getPasswordStore().get(credentialKey)
   })
-  ipcMain.handle('pdf:open-folder', (event, path: string) => {
+  ipcMain.handle('pdf:open-folder', async (event, path: string) => {
     requireMainWindow(event.sender)
     if (typeof path !== 'string' || !isDocumentPath(path)) throw new Error('md.invalid')
     const absolute = resolve(path)
-    if (!existsSync(absolute)) throw new Error('当前 PDF 文件已不存在。')
+    await stat(absolute).catch(documentAccessError)
     shell.showItemInFolder(absolute)
   })
   ipcMain.handle('pdf:password-update', (event, request: PdfPasswordUpdate) => {
